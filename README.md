@@ -2,7 +2,7 @@
 
 [English](#english) · [Tiếng Việt](#tiếng-việt)
 
-> Status: pre-alpha foundation. The public APIs shown below describe the intended developer experience and are not implemented yet.
+> Status: pre-alpha foundation. The TypeScript declaration/serialization SDK under `sdk/node` is the first implemented language SDK surface; backend function execution and the other language SDKs remain future work.
 
 ---
 
@@ -16,14 +16,15 @@ Backend fields and function behavior belong in source code:
 
 ```ts
 const signup = beebox.function(
+  "signup",
   auth.signUp(),
   field.email("email").required().unique(),
   field.password("password").required().hash(hash.argon2id()),
-  verify.emailOtp({ ttl: "10m" }),
+  verify.emailOtp({ field: "email", ttl: "10m", maxAttempts: 5 }),
 )
 ```
 
-Java, Go, Python, TypeScript, and future SDKs may use different idiomatic syntax, but they must represent the same BeeBox semantics.
+The TypeScript surface above declares canonical semantics only; it does not execute signup. Java, Go, Python, TypeScript, and future SDKs may use different idiomatic syntax, but they must represent the same BeeBox semantics.
 
 ```text
 Language-native Typed DSL
@@ -153,14 +154,18 @@ Fields và function behavior nằm trong source code:
 
 ```java
 var signup = beebox.function(
+    "signup",
     auth.signUp(),
     field.email("email").required().unique(),
     field.password("password").required().hash(hash.argon2id()),
-    verify.emailOtp().ttl(Duration.ofMinutes(10))
+    verify.emailOtp()
+        .field("email")
+        .ttl(Duration.ofMinutes(10))
+        .maxAttempts(5)
 );
 ```
 
-Java, Go, Python, TypeScript và các SDK sau này có thể có syntax khác nhau theo từng language, nhưng phải biểu diễn cùng BeeBox semantics.
+Java, Go, Python, TypeScript và các SDK sau này có thể có syntax khác nhau theo từng language, nhưng phải biểu diễn cùng BeeBox semantics. Hiện `sdk/node` là language SDK đầu tiên có declaration/serialization foundation; phần Java ở trên vẫn chỉ là ví dụ syntax tương lai.
 
 ```text
 Language-native Typed DSL
