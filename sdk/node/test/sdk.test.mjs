@@ -144,6 +144,73 @@ test("verification declarations snapshot caller-owned options", () => {
   });
 });
 
+test("valid scalar defaults preserve canonical runtime types", () => {
+  const declaration = beebox.function(
+    "scalar-defaults",
+    crud.entity(),
+    field.boolean("enabled").default(true),
+    field.timestamp("createdAt").default("2026-08-09T00:00:00Z"),
+  );
+
+  assert.equal(declaration.functionDefinition.fields[0].default, true);
+  assert.equal(declaration.functionDefinition.fields[1].default, "2026-08-09T00:00:00Z");
+});
+
+test("plain JavaScript runtime boundaries reject values that violate canonical types", () => {
+  assert.throws(
+    () => field.boolean("enabled").default("yes"),
+    /field "enabled": default must be a boolean/,
+  );
+  assert.throws(
+    () => field.timestamp("createdAt").default(123),
+    /field "createdAt": default must be a string/,
+  );
+  assert.throws(
+    () => field.enum("state", 1),
+    /field "state": enum values must be non-empty strings/,
+  );
+  assert.throws(
+    () => field.enum("state", "active", null),
+    /field "state": enum values must be non-empty strings/,
+  );
+  assert.throws(
+    () => field.enum("state", "active").default(1),
+    /field "state": enum default must be a string/,
+  );
+  assert.throws(
+    () => beebox.function(null, crud.entity(), field.string("title").required()),
+    /function logical name: expected a string/,
+  );
+  assert.throws(
+    () => field.string(null),
+    /field name: expected a string/,
+  );
+  assert.throws(
+    () => verify.emailOtp({ field: null, ttl: "10m", maxAttempts: 5 }),
+    /verification field: expected a string/,
+  );
+  assert.throws(
+    () => field.string("label").default(123),
+    /field "label": default must be a string/,
+  );
+  assert.throws(
+    () => field.email("email").default(false),
+    /field "email": default must be a string/,
+  );
+  assert.throws(
+    () => field.phone("phone").default({}),
+    /field "phone": default must be a string/,
+  );
+  assert.throws(
+    () => field.id("id").default(123),
+    /field "id": default must be a string/,
+  );
+  assert.throws(
+    () => field.id("id").optional().default(123),
+    /field "id": default must be a string/,
+  );
+});
+
 test("BeeBox invariants are normalized without redundant developer knobs", () => {
   const signup = canonicalSignup();
   const fields = Object.fromEntries(signup.functionDefinition.fields.map((value) => [value.name, value]));
