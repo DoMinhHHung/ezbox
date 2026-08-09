@@ -1,0 +1,7 @@
+{
+  "specVersion": "beebox.capability/v1",
+  "functionKind": "beebox.crud.entity",
+  "requires": [
+    "beebox.store.entity"
+  ]
+}
