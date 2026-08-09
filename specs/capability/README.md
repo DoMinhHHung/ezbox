@@ -4,9 +4,9 @@ The BeeBox Capability Specification is the normative, language-neutral contract 
 
 ```text
 Canonical Function Definition
-(conforms to Function Spec)
+(conforms to its Function Spec version)
         |
-        | maintained function semantics require
+        | maintained-function semantic planning
         v
 Function Capability Requirements
 (conforms to Capability Spec)
@@ -29,17 +29,9 @@ Capability Spec does not define provider APIs, connection details, runtime resol
 
 BeeBox functions depend on semantic capabilities, not directly on PostgreSQL, Redis, MongoDB, Resend, AWS, GCP, or any other provider.
 
-For example, a maintained function may require:
+**Capability requirements derive from the complete semantics of a concrete Canonical Function Definition. Function kind participates in planning, but it is not sufficient by itself when fields, verification, security, or other typed function semantics affect infrastructure guarantees.**
 
-```text
-beebox.store.identity
-beebox.store.credential
-beebox.store.verification
-beebox.email.sender
-beebox.transaction
-```
-
-A future Runtime provider resolver may satisfy those requirements using configured providers, but provider selection and mapping are outside this specification.
+A future Runtime provider resolver may satisfy the derived requirements using configured providers, but provider selection and mapping are outside this specification.
 
 **SOURCE CODE / CANONICAL SEMANTICS = WHAT. YAML / ENV = WHERE.**
 
@@ -71,12 +63,24 @@ The JSON document does not repeat semantic guarantees as arbitrary prose or an u
 
 ### Function Capability Requirements
 
-A Function Capability Requirements document identifies the mandatory capability set for a maintained function kind:
+A Function Capability Requirements document is a derived planning artifact associated with one **concrete Canonical Function Definition**:
 
 ```json
 {
   "specVersion": "beebox.capability/v1",
-  "functionKind": "beebox.auth.signup",
+  "functionDefinition": {
+    "specVersion": "beebox.function/v1",
+    "kind": "beebox.auth.signup",
+    "fields": [
+      "... complete canonical fields ..."
+    ],
+    "verification": {
+      "method": "email_otp",
+      "field": "email",
+      "ttlSeconds": 600,
+      "maxAttempts": 5
+    }
+  },
   "requires": [
     "beebox.store.identity",
     "beebox.store.credential",
@@ -87,23 +91,67 @@ A Function Capability Requirements document identifies the mandatory capability 
 }
 ```
 
+The nested `functionDefinition` is the complete Canonical Function Definition that was used as planning input. It is not a partial selector and must not be reduced to only `kind` or only capability-relevant-looking fields.
+
+The nested definition remains governed by the Function Spec selected by its own `functionDefinition.specVersion`. Capability Spec does not duplicate or reinterpret Function Spec fields. Before capability planning, the definition must independently validate under that Function Spec.
+
 `requires` is a semantic set. Every capability appears at most once, and array order has no behavioral meaning.
 
 v1 models only **required** capabilities. There is no optional-capability mechanism in v1 because no current vertical slice needs one. A required capability cannot be silently omitted to degrade behavior.
 
 ## Relationship to Function Spec
 
-Function Spec and Capability Spec are separate normative contracts.
+Function Spec and Capability Spec are independently versioned normative contracts.
 
-Function Spec v1 defines the canonical function definition: function kind, fields, validation, defaults, generation, security, verification, and related business semantics.
+Function Spec defines the concrete canonical function semantics: function kind, fields, validation, defaults, generation, security, verification, and future typed function semantics.
 
-Capability Spec v1 defines the semantic infrastructure guarantees required by maintained function semantics.
+Capability Spec defines the semantic infrastructure guarantees derived from those maintained function semantics.
 
-Function Spec v1 does **not** gain a `requires` field in this PR. This preserves the already-merged `beebox.function/v1` document shape. Instead, the Function-to-Capability planning boundary has its own canonical Function Capability Requirements document keyed by explicit `functionKind`.
+Function Spec v1 does **not** gain a `requires` field in this PR. This preserves the already-merged `beebox.function/v1` document shape. Instead, maintained-function planning consumes the concrete Function Definition and produces a separate Capability Requirements artifact that carries that complete definition as its semantic association.
 
-A future Canonical BeeBox Manifest / IR may compose the canonical Function Definition and its Capability Requirements. This PR does not design Manifest / IR v1.
+This avoids hidden lockstep versioning. For example:
 
-SDKs do not get to remove mandatory requirements. Semantically equivalent TypeScript, Java, Go, and Python declarations of the same maintained function semantics must lead to the same capability requirement set.
+```text
+Capability Spec: beebox.capability/v1
+Function Spec:   beebox.function/v1
+```
+
+are two explicit values. `beebox.capability/v1` does not mean or imply `beebox.function/v1`. A future definition declaring `beebox.function/v2` remains distinguishable even if its `kind` string is unchanged. A maintained planner must explicitly support the Function Spec version it interprets; unsupported combinations fail early rather than being silently reinterpreted.
+
+A future Canonical BeeBox Manifest / IR may compose or reference the Function Definition and its Capability Requirements without duplicating data. This PR does not design Manifest / IR v1.
+
+SDKs do not choose or remove mandatory requirements. Semantically equivalent TypeScript, Java, Go, and Python declarations must normalize to equivalent Canonical Function Definitions and therefore produce equivalent capability requirement sets.
+
+## Why function kind is not the sole key
+
+Function kind identifies the maintained behavior family, but Function Spec v1 intentionally permits canonical semantics that vary within that kind.
+
+In particular, `verification` is optional in `beebox.function/v1`. Therefore these two definitions can share:
+
+```text
+kind = beebox.auth.signup
+```
+
+while requiring different infrastructure semantics.
+
+For the checked-in signup definition that includes:
+
+```json
+{
+  "verification": {
+    "method": "email_otp",
+    "field": "email",
+    "ttlSeconds": 600,
+    "maxAttempts": 5
+  }
+}
+```
+
+maintained-function planning requires `beebox.store.verification` and `beebox.email.sender`.
+
+For a concrete signup definition with the same Function Spec version, same kind, and same fields but **without** `verification`, those two capabilities are not required merely because the kind is `beebox.auth.signup`.
+
+The same rule applies generally: capability planning may depend on concrete field semantics, verification, security semantics, or future typed Function Spec options. BeeBox does not infer capabilities from arbitrary field names, and Capability Spec does not add a generic condition language.
 
 ## Capability identity
 
@@ -133,7 +181,7 @@ beebox.email.sender
 beebox.transaction
 ```
 
-SessionStore, CacheStore, RateLimitStore, BlobStore, and PubSub are not part of v1 because the current Function Spec vertical slices do not require those semantics yet.
+SessionStore, CacheStore, RateLimitStore, BlobStore, and PubSub are not part of v1 because current vertical slices do not require those contracts yet.
 
 ### `beebox.store.identity`
 
@@ -142,7 +190,7 @@ Semantic role: identity persistence with identity-specific correctness guarantee
 A provider claiming this capability must guarantee at least:
 
 - durable persistence of BeeBox identity records and their canonical identifiers;
-- atomic enforcement of identity fields declared `unique` by the function semantics;
+- atomic enforcement of identity fields declared `unique` by the concrete function semantics;
 - duplicate/conflicting identity creation or mutation fails explicitly rather than overwriting another identity;
 - reads and mutations preserve the logical identity represented by the canonical fields.
 
@@ -213,12 +261,14 @@ This does not mean every function operation is transactional. External side effe
 
 ## `auth.signup` reference requirements
 
-The canonical reference is checked in at `v1/examples/auth-signup-requirements.json`.
+The verified signup reference is checked in at `v1/examples/auth-signup-requirements.json`.
+
+Its nested `functionDefinition` is the same concrete `beebox.function/v1` definition checked in by Function Spec at `../function/v1/examples/auth-signup.json`, including `verification.method = email_otp`.
+
+For that concrete definition, the derived requirement set is:
 
 ```json
 {
-  "specVersion": "beebox.capability/v1",
-  "functionKind": "beebox.auth.signup",
   "requires": [
     "beebox.store.identity",
     "beebox.store.credential",
@@ -229,38 +279,60 @@ The canonical reference is checked in at `v1/examples/auth-signup-requirements.j
 }
 ```
 
-These requirements are intentional:
+These requirements are intentional for this concrete definition:
 
-- **Identity Store** is required because signup creates identity state and Function Spec requires semantic uniqueness for fields such as email/phone when declared unique.
-- **Credential Store** is required because the password semantic produces security-sensitive derived credential material that must be bound to the identity.
-- **Verification Store** is required because `email_otp` has TTL, max-attempt, one-time state semantics.
-- **Email Sender** is required because `email_otp` must submit the verification message through an email delivery capability.
-- **Transaction** is required so the maintained signup persistence phase can preserve atomic identity/credential consistency. The exact enrolled storage operations are maintained function semantics; email delivery is not part of the storage transaction.
+- **Identity Store** is required because maintained signup semantics create identity state and declared unique identity fields require semantic uniqueness.
+- **Credential Store** is required because this definition contains a password semantic whose derived credential material must be bound to the identity.
+- **Verification Store** is required because this definition contains `email_otp` with TTL, max-attempt, and one-time state semantics.
+- **Email Sender** is required because this definition contains email OTP verification and maintained behavior must submit the verification message.
+- **Transaction** is required for the maintained signup persistence phase that enrolls identity and credential storage operations atomically. Email submission is not part of the storage transaction.
 
-Capabilities deliberately not required by signup v1:
+The contrasting reference `v1/examples/auth-signup-without-verification-requirements.json` uses the same Function Spec version, same `beebox.auth.signup` kind, and the same fields, but omits `verification`. Its requirement set is:
 
-- **RateLimitStore**: important for future abuse protection, but Function Spec v1 does not yet define rate-limit semantics. Adding it here would invent a requirement not present in the current contract.
+```json
+{
+  "requires": [
+    "beebox.store.identity",
+    "beebox.store.credential",
+    "beebox.transaction"
+  ]
+}
+```
+
+It does **not** require `beebox.store.verification` or `beebox.email.sender` solely because its kind is `beebox.auth.signup`.
+
+Capabilities deliberately not introduced for these signup references:
+
+- **RateLimitStore**: abuse protection matters, but Function Spec v1 does not define rate-limit semantics.
 - **SessionStore**: signup v1 does not define session creation.
 - **CacheStore**: caching is not a correctness requirement for signup.
 - **EntityStore**: identity semantics use the narrower identity capability instead of routing auth through a universal CRUD store.
 
 ## CRUD reference requirements
 
-The canonical reference is checked in at `v1/examples/crud-entity-requirements.json`.
+The canonical planning reference is checked in at `v1/examples/crud-entity-requirements.json`.
+
+It contains a concrete `beebox.function/v1` Function Definition with kind `beebox.crud.entity` and derives:
 
 ```json
 {
-  "specVersion": "beebox.capability/v1",
-  "functionKind": "beebox.crud.entity",
   "requires": [
     "beebox.store.entity"
   ]
 }
 ```
 
-Basic CRUD requires only `beebox.store.entity` in v1. The Entity Store capability carries the semantic guarantees needed for one entity operation, including uniqueness and non-partial record mutation. A separate Transaction capability is not added merely because a relational provider might internally use transactions.
+The Entity Store capability carries the semantic guarantees needed for the basic declared-entity path, including uniqueness and non-partial logical mutation. A separate Transaction capability is not added merely because a relational provider might internally use transactions.
 
-This proves the capability model generalizes beyond auth without becoming a fake universal database interface.
+This example demonstrates that the capability model generalizes beyond auth without becoming a fake universal database interface. It does not define a CRUD runtime API or query language.
+
+## Required capabilities only
+
+v1 has no optional-capability model.
+
+If a concrete Function Definition's maintained semantics require a capability, that capability appears in `requires`. If those semantics do not require it, the capability is absent. This is not an optional/fallback mechanism; it is deterministic planning from the concrete function semantics.
+
+A future use case that genuinely needs optional semantics should receive a deliberate typed spec evolution rather than an ad hoc optional flag.
 
 ## Capability parameters and constraints
 
@@ -282,7 +354,7 @@ The initial capability identities already define the semantic guarantees require
 
 Actual resolution code is outside this PR, but the correctness invariant is normative:
 
-- if a function requires a capability that configured providers cannot guarantee, Runtime planning/startup must fail early and explicitly;
+- if a concrete Function Definition derives a capability that configured providers cannot guarantee, Runtime planning/startup must fail early and explicitly;
 - Runtime must not silently weaken function semantics because a provider lacks a guarantee;
 - if multiple configured providers can satisfy the same requirement and selection is not unambiguous, Runtime must fail and require explicit resolution rather than guessing;
 - provider priority, selection syntax, YAML shape, adapter lifecycle, and resolver implementation are not defined here.
@@ -293,13 +365,21 @@ A provider may implement several semantic capabilities, and several capabilities
 
 Canonical Capability Spec documents contain no Go interfaces, Java classes, TypeScript unions, Python runtime types, or provider SDK concepts.
 
-The same maintained function semantics must produce the same required capability set across TypeScript, Java, Go, and Python SDKs.
+The planning invariant is:
 
-`requires` order has no semantic meaning. The set membership does. SDK/source syntax must not add or remove required capabilities based on language-specific conventions.
+```text
+semantically equivalent Canonical Function Definition
++ same supported Function Spec semantics
+= equivalent required capability set
+```
+
+The same semantics expressed from TypeScript, Java, Go, or Python must therefore lead to equivalent requirements.
+
+`requires` order has no semantic meaning. The set membership does. Function Definition object-property order, field order, and enum-value order likewise do not become capability-planning semantics merely because the complete definition is associated with the requirement artifact.
 
 ## Versioning
 
-Every v1 document declares:
+Every Capability Spec v1 document declares:
 
 ```json
 {
@@ -313,26 +393,40 @@ The schema `$id` is:
 urn:beebox:spec:capability:v1
 ```
 
-An incompatible structural change or a breaking change to the guarantee represented by an existing capability identity requires an explicit new Capability Spec version. Consumers must not silently reinterpret an existing v1 document.
+Every Function Capability Requirements document also carries the complete nested Function Definition, including that definition's own Function Spec version, for example:
 
-The v1 vocabulary is intentionally small and closed. New capability identities, optional-capability semantics, or typed constraints should be introduced deliberately in a later explicit spec evolution rather than through untyped extension bags.
+```json
+{
+  "functionDefinition": {
+    "specVersion": "beebox.function/v1",
+    "kind": "beebox.auth.signup"
+  }
+}
+```
+
+The Capability Spec version and Function Spec version evolve independently. An incompatible Capability Spec structural/semantic change requires a new Capability Spec version. An incompatible Function Spec semantic change requires a new Function Spec version. Neither version silently reinterprets the other.
+
+Capability identities do not receive unnecessary per-capability version suffixes. A breaking change to the meaning of an existing capability identity still requires explicit Capability Spec evolution rather than silent reinterpretation.
 
 ## Validation boundary
 
-`v1/capability.schema.json` validates both v1 document forms and rejects unknown top-level fields.
+`v1/capability.schema.json` validates both Capability Spec v1 document forms and rejects unknown top-level fields.
 
-The schema enforces, among other things:
+The Capability schema enforces, among other things:
 
-- explicit `specVersion`;
+- explicit Capability Spec version;
 - known v1 capability identities;
-- explicit function kind syntax;
-- at least one required capability in a requirement set;
+- presence of a concrete `functionDefinition` association for requirement documents;
+- an explicit Function Spec version and function kind inside that associated definition;
+- at least one required capability;
 - no duplicate required capability identities;
 - no arbitrary top-level options or provider configuration.
 
-`v1/contract_test.go` provides automated positive and negative contract validation using the repository's existing JSON Schema test dependency.
+Capability Spec intentionally does **not** duplicate the entire Function Spec schema inside `functionDefinition`. The complete nested definition must be independently validated by the Function Spec selected through its own `specVersion`. The contract tests validate all current nested `beebox.function/v1` examples against the actual Function Spec v1 schema.
 
-Provider support, actual function-kind-to-requirement resolution, and whether configured providers can jointly satisfy Transaction remain Runtime semantic/planning validation, not JSON Schema concerns.
+The tests also prove the semantic distinction that matters for this v1 fix: two signup definitions with the same Function Spec version and same function kind have different requirement sets when one includes email OTP verification and the other does not.
+
+Provider support, actual maintained-function planning code, and whether configured providers can jointly satisfy Transaction remain Runtime semantic/planning concerns, not JSON Schema concerns.
 
 ## Out of scope
 
@@ -342,7 +436,8 @@ Capability Spec v1 does not define:
 - Java/TypeScript/Python provider APIs;
 - provider registry implementation;
 - resolver algorithms;
-- provider priority;
+- a generic capability condition/expression language;
+- provider priority or feature negotiation;
 - adapter lifecycle;
 - PostgreSQL, Redis, MongoDB, Resend, AWS, or GCP mappings;
 - connection strings, hosts, ports, secrets, or credentials;
@@ -364,11 +459,13 @@ Before freezing v1:
 2. Every included capability has normative semantic guarantees, not only a label.
 3. No provider-specific configuration leaks into the contract.
 4. No Go, TypeScript, Java, or Python implementation type is canonical.
-5. Function Spec remains a separate contract and Function Definition v1 remains unchanged.
-6. v1 has only required capabilities; no speculative optional/conditional system exists.
-7. v1 has no arbitrary constraint or feature-negotiation map.
-8. Unsupported capability semantics fail early and explicitly.
-9. Ambiguous provider resolution must fail rather than guess.
-10. The vocabulary is limited to signup + basic CRUD needs.
-11. Auth and CRUD both fit without routing through a universal database API.
-12. Versioning prevents silent reinterpretation of existing capability identities.
+5. Capability requirements derive from a concrete Canonical Function Definition, not only its `kind`.
+6. The requirement artifact carries the Function Definition's own Function Spec version; Capability Spec does not imply it.
+7. Function Spec v1 remains structurally unchanged and optional verification remains optional.
+8. v1 has only required capabilities; no speculative optional/conditional framework exists.
+9. v1 has no arbitrary constraint, expression, or feature-negotiation map.
+10. Unsupported capability semantics fail early and explicitly.
+11. Ambiguous provider resolution must fail rather than guess.
+12. The vocabulary remains limited to signup + basic CRUD needs.
+13. Auth and CRUD both fit without routing through a universal database API.
+14. Capability and Function Spec versioning prevent silent reinterpretation.
