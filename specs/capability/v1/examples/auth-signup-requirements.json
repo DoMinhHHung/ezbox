@@ -1,0 +1,11 @@
+{
+  "specVersion": "beebox.capability/v1",
+  "functionKind": "beebox.auth.signup",
+  "requires": [
+    "beebox.store.identity",
+    "beebox.store.credential",
+    "beebox.store.verification",
+    "beebox.email.sender",
+    "beebox.transaction"
+  ]
+}
