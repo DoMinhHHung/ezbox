@@ -64,6 +64,9 @@ class EmailOTPDeclaration implements VerificationDeclaration {
 }
 
 function validateVerificationField(name: string): void {
+  if (typeof name !== "string") {
+    throw new Error("verification field: expected a string");
+  }
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
     throw new Error(`verification field ${JSON.stringify(name)}: invalid canonical field name`);
   }
