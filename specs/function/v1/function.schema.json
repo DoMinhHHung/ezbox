@@ -69,13 +69,18 @@
           ],
           "properties": {
             "strategy": {
-              "const": "uuidv7",
-              "description": "BeeBox-managed UUIDv7 generation."
+              "type": "string",
+              "enum": [
+                "uuidv7",
+                "uuidv4",
+                "ulid"
+              ],
+              "description": "Explicit BeeBox-managed ID generation strategy selected by the developer."
             }
           }
         }
       ],
-      "description": "Explicit false for a non-generated field, or an explicit BeeBox generation strategy."
+      "description": "Explicit false for a non-generated field, or an explicit BeeBox-managed ID generation strategy."
     },
     "validation": {
       "type": "object",
@@ -129,8 +134,13 @@
           ],
           "properties": {
             "algorithm": {
-              "const": "argon2id",
-              "description": "Password hashing algorithm required by the function semantics."
+              "type": "string",
+              "enum": [
+                "argon2id",
+                "bcrypt",
+                "scrypt"
+              ],
+              "description": "Explicit maintained password hashing strategy selected by the developer."
             }
           }
         }
@@ -418,13 +428,13 @@
       "properties": {
         "method": {
           "const": "email_otp",
-          "description": "Email one-time-password verification."
+          "description": "Currently supported Function Spec v1 verification method: email one-time-password verification."
         },
         "field": {
           "type": "string",
           "minLength": 1,
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
-          "description": "Field that receives verification. Semantic validation requires this to reference an email field."
+          "description": "Field that receives verification. Semantic validation requires this to reference an email field for email_otp."
         },
         "ttlSeconds": {
           "type": "integer",
