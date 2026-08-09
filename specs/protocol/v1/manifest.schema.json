@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:beebox:spec:protocol:manifest:v1",
+  "title": "BeeBox Canonical Manifest v1",
+  "description": "Language-neutral runtime input artifact containing planned BeeBox function declarations and their semantic capability requirements.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "manifestVersion",
+    "functions"
+  ],
+  "properties": {
+    "manifestVersion": {
+      "const": "beebox.manifest/v1",
+      "description": "Version of the BeeBox Canonical Manifest protocol envelope. It is independent from nested Function Spec and Capability Spec versions."
+    },
+    "functions": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/functionEntry"
+      },
+      "description": "Semantically unordered collection of planned BeeBox function declarations. Every entry is a Capability Spec Function Capability Requirements document carrying its complete Canonical Function Definition."
+    }
+  },
+  "$defs": {
+    "functionEntry": {
+      "allOf": [
+        {
+          "$ref": "urn:beebox:spec:capability:v1#/$defs/functionRequirements"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "functionDefinition": {
+              "type": "object",
+              "required": [
+                "name"
+              ],
+              "description": "Complete Canonical Function Definition. Protocol v1 requires its existing Function Spec logical name so functions in one Manifest have stable, explicit identities."
+            }
+          }
+        }
+      ],
+      "description": "One Manifest function entry. Capability Spec owns the requirement document shape; the Function Spec selected by functionDefinition.specVersion owns the nested Function Definition semantics."
+    }
+  }
+}
