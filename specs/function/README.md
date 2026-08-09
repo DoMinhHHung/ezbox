@@ -51,6 +51,19 @@ urn:beebox:spec:function:v1
 
 Unknown top-level properties are rejected.
 
+### Pre-runtime corrective amendment to v1
+
+Function Spec v1 was merged before BeeBox had a production Runtime manifest consumer or an implemented language SDK. Its initial schema accidentally encoded the first reference choices (`uuidv7` and `argon2id`) as the only legal choices rather than as members of a maintained developer-selectable vocabulary.
+
+This corrective amendment intentionally keeps `beebox.function/v1` because:
+
+- there is no released Runtime or SDK consumer whose claimed v1 support would be broken;
+- all existing checked-in v1 definitions remain valid without reinterpretation;
+- the correction expands finite accepted strategy vocabularies while preserving the existing field/security/generation shapes and invariants;
+- introducing `beebox.function/v2` before any consumer exists would add versioning ceremony without protecting a real compatibility boundary.
+
+This is a pre-freeze exception, not a general versioning policy. After a Runtime/SDK release claims support for a Function Spec version, BeeBox must not add new values under that version if older conforming consumers would reject or mis-execute them. Such evolution requires an explicit compatibility/version decision.
+
 ## Function identity
 
 `kind` and `name` are separate:
@@ -94,6 +107,16 @@ timestamp
 
 Language-specific types such as `java.lang.String`, TypeScript `string`, Go `string`, Python runtime classes, `time.Duration`, or Java `Duration` are not canonical semantic types.
 
+### Field type vs strategy choice vs BeeBox invariant
+
+These are different layers of meaning:
+
+- a **semantic field type** says what kind of data the field represents, such as `id` or `password`;
+- a **developer-selectable strategy** chooses one supported maintained behavior for that semantic type, such as `uuidv4` generation or `bcrypt` hashing;
+- a **BeeBox invariant** is mandatory behavior that does not become an optional DSL knob, such as passwords being sensitive or generated IDs not being caller-controlled.
+
+BeeBox exposes finite typed strategy vocabularies. Developers choose one explicitly in source code; SDKs serialize that choice; Runtime executes exactly that canonical choice. Arbitrary algorithm strings and silent fallback are not part of the contract.
+
 ## Deterministic source-to-canonical normalization
 
 Equivalent TypeScript, Java, Go, and Python declarations must produce semantically equivalent Canonical Function Definitions. SDKs must not invent language-specific defaults.
@@ -102,9 +125,17 @@ Equivalent TypeScript, Java, Go, and Python declarations must produce semantical
 
 `required`, `unique`, and `sensitive` are always serialized as JSON booleans. Omission is not an alternative spelling for `false`.
 
-### Generation
+### ID generation strategies
 
-A UUIDv7 generation declaration normalizes to:
+A BeeBox-generated ID declaration must explicitly select one supported strategy. Function Spec v1 supports:
+
+```text
+uuidv7
+uuidv4
+ulid
+```
+
+For example:
 
 ```json
 {
@@ -118,14 +149,37 @@ A UUIDv7 generation declaration normalizes to:
 }
 ```
 
-Normative rules:
+and:
 
-- UUIDv7 generation is Runtime/function behavior, not SDK implementation;
+```json
+{
+  "type": "id",
+  "required": false,
+  "generated": {
+    "strategy": "uuidv4"
+  },
+  "unique": true,
+  "sensitive": false
+}
+```
+
+are distinct explicit semantics.
+
+Strategy semantics:
+
+- **`uuidv7`**: BeeBox Runtime/function behavior generates standards-based UUIDv7 identifiers. The time-ordered layout is useful for approximate temporal locality, but BeeBox does not promise strict creation-order monotonicity under concurrency, clock behavior, or same-time generation.
+- **`uuidv4`**: BeeBox Runtime/function behavior generates random UUIDv4 identifiers. No chronological ordering semantic is implied.
+- **`ulid`**: BeeBox Runtime/function behavior generates ULIDs using the canonical 26-character uppercase Crockford Base32 textual representation. The timestamp component supports lexicographic time locality, but BeeBox does not promise strict monotonic ordering among values generated for the same timestamp.
+
+Normative rules for every BeeBox-generated ID strategy:
+
+- generation is Runtime/function behavior, not SDK implementation;
 - a generated field has semantic type `id`;
 - generated caller input is forbidden, so `required` is `false`;
 - a generated field cannot have a caller-provided `default`;
-- a UUIDv7-generated ID has `unique: true`; storage must enforce uniqueness so a collision fails instead of overwriting an existing identity;
-- a UUIDv7-generated ID normalizes to `sensitive: false`.
+- a generated ID has `unique: true`; storage must enforce uniqueness so a collision fails instead of overwriting an existing identity;
+- a generated ID normalizes to `sensitive: false`;
+- unsupported strategies fail explicitly; Runtime must never substitute another strategy.
 
 A non-generated field always serializes:
 
@@ -134,6 +188,8 @@ A non-generated field always serializes:
   "generated": false
 }
 ```
+
+`generated: false` is a distinct caller-input semantic. It is not shorthand for a hidden BeeBox generation strategy. Database-generated IDs are also not modeled as equivalent to BeeBox-generated IDs in v1.
 
 ### Requiredness and defaults
 
@@ -159,6 +215,8 @@ is invalid. BeeBox v1 defines neither “required wins” nor “default wins”
 
 If no default exists, `default` is omitted. The first enum value is never an implicit default.
 
+A field value default and a behavior strategy are different concepts. Omitting a generation or hashing strategy must never select one by accident.
+
 ### Uniqueness
 
 `unique: true` is a semantic storage guarantee, not provider DDL.
@@ -167,7 +225,7 @@ Normalization is:
 
 - explicit unique declaration -> `unique: true`;
 - otherwise a non-generated field -> `unique: false`;
-- UUIDv7-generated ID -> `unique: true`.
+- every BeeBox-generated ID strategy -> `unique: true`.
 
 The Function Spec does not prescribe a PostgreSQL index, MongoDB index, Redis key scheme, or other provider mechanism.
 
@@ -178,16 +236,24 @@ v1 normalization is:
 - `email` -> `sensitive: true`;
 - `phone` -> `sensitive: true`;
 - `password` -> `sensitive: true`;
-- UUIDv7-generated `id` -> `sensitive: false`;
+- BeeBox-generated `id` -> `sensitive: false`;
 - other semantic types -> `sensitive: false` unless source code explicitly marks the field sensitive.
 
 Email and phone sensitivity is a v1 semantic invariant, not an example-only convention.
 
-### Password
+### Password hashing strategies
 
 `password` is a security-sensitive semantic type, not a generic string.
 
-A password field requires:
+A password field requires an explicit maintained hash strategy. Function Spec v1 supports:
+
+```text
+argon2id
+bcrypt
+scrypt
+```
+
+For example:
 
 ```json
 {
@@ -203,15 +269,44 @@ A password field requires:
 }
 ```
 
-Its `required` value still reflects caller-input semantics for the specific function.
+and:
 
-Plaintext password:
+```json
+{
+  "type": "password",
+  "generated": false,
+  "unique": false,
+  "sensitive": true,
+  "security": {
+    "hash": {
+      "algorithm": "bcrypt"
+    }
+  }
+}
+```
 
-- must not be persisted;
-- must not be returned;
-- must not be logged.
+represent different explicit developer choices.
 
-Password defaults are forbidden. Validation and hashing are separate semantics. Hashing belongs to Runtime/function behavior, not SDK implementation. `argon2id` is the only v1 hash algorithm. Hash tuning parameters are intentionally outside v1 until there is a concrete portability requirement.
+Strategy semantics:
+
+- **`argon2id`**: maintained BeeBox Runtime behavior uses Argon2id password hashing;
+- **`bcrypt`**: maintained BeeBox Runtime behavior uses bcrypt password hashing and must fail explicitly rather than silently truncate or otherwise weaken unsupported password input;
+- **`scrypt`**: maintained BeeBox Runtime behavior uses scrypt password hashing.
+
+The selected canonical value chooses the algorithm family. v1 deliberately does not expose arbitrary work-factor/tuning parameters. Those are maintained Runtime security-profile behavior and the stored hash representation must carry the information required for verification. BeeBox can introduce typed algorithm-specific parameters later only when a concrete portability/product requirement justifies them.
+
+Regardless of selected hashing strategy:
+
+- `password` is always sensitive;
+- plaintext password must not be persisted;
+- plaintext password must not be returned;
+- plaintext password must not be logged;
+- password defaults are forbidden;
+- password is not generated by this field contract;
+- password uniqueness is false;
+- unsupported algorithms fail explicitly and must never fall back to another hash algorithm.
+
+Password validation and hashing are separate semantics. Hashing belongs to Runtime/function behavior, not SDK implementation. Hash bytes are intentionally nondeterministic where algorithms use salts; semantic determinism concerns the selected algorithm and invariants, not byte-identical password hashes.
 
 ### Enum
 
@@ -244,7 +339,7 @@ Default membership remains semantic cross-reference validation rather than a com
 
 ### Verification and duration normalization
 
-v1 email OTP verification is:
+Function Spec v1 currently supports one verification method, and that method is still explicit rather than a hidden default:
 
 ```json
 {
@@ -276,7 +371,9 @@ All normalize to:
 
 `ttlSeconds` must be a positive whole number. SDKs must reject durations that cannot be represented exactly as positive whole seconds; they must not silently round.
 
-Semantic validation must ensure `verification.field` references a declared field of semantic type `email`.
+Semantic validation must ensure `verification.field` references a declared field of semantic type `email` for `email_otp`.
+
+`email_magic_link` and `sms_otp` are intentionally deferred from this corrective PR. Their method-specific payload semantics differ, and `sms_otp` would also require deliberate phone/sender capability planning. When BeeBox adds another verification method it should use a typed method-specific variant rather than a generic object full of irrelevant optional properties.
 
 The Function Spec does not define Redis keys, verification tables, provider configuration, resend policy, credentials, or provider-specific persistence.
 
@@ -288,9 +385,11 @@ Capability planning consumes the **concrete Canonical Function Definition**, inc
 
 For example, `verification` is optional in `beebox.function/v1`. A concrete `beebox.auth.signup` definition containing `verification.method = email_otp` may derive Verification Store and Email Sender requirements; another valid definition with the same kind but no verification must not receive those requirements solely because its kind string matches.
 
+ID generation and password hashing strategies in this v1 vocabulary are maintained Runtime/function behavior. They do not create provider capabilities such as `UUIDProvider`, `ULIDProvider`, `Argon2Provider`, or `BcryptProvider`.
+
 Capability Spec v1 represents the derived requirement set together with the complete Canonical Function Definition that produced it. The nested definition remains governed by its own Function Spec version, so `beebox.capability/v1` does not implicitly mean `beebox.function/v1`.
 
-This keeps the `beebox.function/v1` schema backward-compatible: existing Function Definitions do not gain a new `requires` field, verification remains optional, and Capability Spec does not redefine Function Spec semantics. A future Canonical Manifest / IR may compose or reference the Function Definition and its derived Capability Requirements.
+This keeps the `beebox.function/v1` document shape compatible: existing Function Definitions do not gain a new `requires` field, verification remains optional, and Capability Spec does not redefine Function Spec semantics.
 
 See `../capability/README.md` for the Capability Spec v1 contract. PostgreSQL/Redis mappings and provider selection remain outside both specs.
 
@@ -303,11 +402,12 @@ Semantically equivalent TypeScript, Java, Go, and Python declarations must agree
 - semantic field types;
 - explicit canonical booleans;
 - requiredness;
-- generation;
+- selected ID generation strategy when generated;
 - uniqueness and sensitivity;
 - defaults and enum semantics;
 - validation/security semantics;
-- normalized verification TTL and max attempts.
+- selected password hash algorithm;
+- normalized verification method, TTL, and max attempts.
 
 JSON object property order, field order, and enum-value order have no behavioral meaning. This is semantic determinism, not a byte-for-byte JSON ordering requirement.
 
@@ -321,10 +421,14 @@ The JSON Schema rejects structural/local invalid states including:
 - unknown semantic field types;
 - duplicate enum values;
 - unknown top-level fields;
+- unsupported or omitted BeeBox-generated ID strategy;
+- unknown generation strategy properties;
 - password with `sensitive: false`;
-- unsupported password hash algorithm;
+- unsupported or omitted password hash algorithm;
+- unknown password hash properties;
 - generated field with `required: true`;
-- generated UUIDv7 ID with `unique: false`;
+- generated ID with `unique: false`;
+- generated ID with a caller-provided default;
 - email/phone with `sensitive: false`;
 - non-positive OTP TTL;
 - `required: true` together with `default`.
@@ -334,10 +438,10 @@ Some cross-reference rules remain normative semantic validation requirements bec
 - field names unique within a function;
 - enum default belongs to `enum.values`;
 - `validation.minLength <= validation.maxLength`;
-- `verification.field` references a declared email field;
+- `verification.field` references a declared email field for `email_otp`;
 - fields/options are supported by the selected function `kind`.
 
-`v1/contract_test.go` adds lightweight automated JSON Schema contract checks for the canonical positive example and critical negative structural cases. It does not implement a second semantic validation framework.
+`v1/contract_test.go` adds lightweight automated JSON Schema contract checks for canonical examples, supported strategy choices, and critical negative structural cases. It does not implement a second semantic validation framework.
 
 ## `auth.signup` mapping
 
@@ -364,7 +468,21 @@ const signup = beebox.function(
 
 The TypeScript is illustrative only. Its canonical meaning is checked in at `v1/examples/auth-signup.json`.
 
-That JSON file is a **Canonical Function Definition** conforming to Function Spec v1. It is not the complete BeeBox Manifest / IR.
+The same language-native DSL model can expose other supported explicit choices without changing canonical semantics, for example conceptually:
+
+```text
+TypeScript: field.id("id").uuidv4()
+Go:         field.ID("id").ULID()
+Java:       field.id("id").uuidV7()
+Python:     field.id("id").uuidv4()
+
+TypeScript: field.password("password").hash(hash.bcrypt())
+Go:         field.Password("password").Hash(hash.Argon2ID())
+```
+
+These are illustrative API shapes only; SDK implementation is outside this spec PR.
+
+The JSON file is a **Canonical Function Definition** conforming to Function Spec v1. It is not the complete BeeBox Manifest / IR.
 
 Key normalized fields include:
 
@@ -421,7 +539,7 @@ See `v1/examples/auth-signup.json` for the complete canonical definition includi
 
 ## In scope vs out of scope
 
-Function Spec v1 contains **WHAT**: kind, optional logical identity, fields, semantic types, validation, requiredness, generation, uniqueness, defaults, sensitivity/security behavior, password hashing semantics, and verification semantics.
+Function Spec v1 contains **WHAT**: kind, optional logical identity, fields, semantic types, validation, requiredness, explicit generation strategy, uniqueness, defaults, sensitivity/security behavior, explicit password hashing strategy, and verification semantics.
 
 It does not contain **WHERE** or implementation details: PostgreSQL DDL, Redis keys, DSNs, table names, SQL types, indexes, email API keys, secrets, runtime ports/timeouts, provider locations, credentials, SDK-specific runtime types, Go structs as the normative model, Runtime execution code, signup implementation, migrations, arbitrary untyped `options`, or a Manifest / IR schema.
 
@@ -432,8 +550,11 @@ Before freezing v1:
 1. Function Spec, Canonical Function Definition, Canonical Manifest / IR, and Runtime are distinct.
 2. Nothing canonical is TypeScript-, Java-, Go-, or Python-specific.
 3. Nothing canonical is PostgreSQL-, Redis-, MongoDB-, or provider-specific.
-4. Password, email, phone, and sensitivity semantics are explicit.
-5. `specVersion` prevents silent reinterpretation.
-6. `required: true` plus `default` is invalid.
-7. Every implicit value used by the checked-in signup DSL example has a normative normalization rule.
-8. v1 remains intentionally small: one compact type vocabulary, UUIDv7, Argon2id, and email OTP.
+4. Semantic field type, developer-selectable strategy, and BeeBox-enforced invariant are distinct concepts.
+5. Password, email, phone, and sensitivity invariants remain mandatory regardless of strategy choice.
+6. `specVersion` prevents silent reinterpretation after a real compatibility boundary exists.
+7. `required: true` plus `default` is invalid.
+8. Generated-ID and password-hash strategies are explicit finite choices; no hidden default or arbitrary-string fallback exists.
+9. Runtime behavior strategies are not confused with infrastructure provider capabilities.
+10. Every implicit value used by the checked-in signup DSL example has a normative normalization rule.
+11. v1 remains intentionally small: three ID generation choices, three password hash choices, and one currently supported verification method.
