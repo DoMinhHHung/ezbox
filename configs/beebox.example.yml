@@ -1,0 +1,14 @@
+# Infrastructure/runtime configuration only.
+# BeeBox function fields and business schemas belong in source code.
+runtime:
+  environment: ${BEEBOX_ENV}
+  port: ${BEEBOX_PORT}
+
+resources:
+  database:
+    driver: postgres
+    url: ${DATABASE_URL}
+
+  cache:
+    driver: redis
+    url: ${REDIS_URL}
