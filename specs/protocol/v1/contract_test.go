@@ -79,6 +79,22 @@ func TestReferenceManifestsPreserveMergedContractSemantics(t *testing.T) {
 	})
 }
 
+func TestEquivalentFunctionSemanticsTreatsEnumValuesAsUnordered(t *testing.T) {
+	canonical := decodeObject(t, readFile(t, "../../function/v1/examples/auth-signup.json"))
+
+	reordered := deepCopyObject(t, canonical)
+	reorderedValues := enumValues(t, fieldByName(t, reordered, "status"))
+	reorderedValues[0], reorderedValues[2] = reorderedValues[2], reorderedValues[0]
+	assertEquivalentFunctionSemantics(t, reordered, canonical)
+
+	different := deepCopyObject(t, canonical)
+	differentValues := enumValues(t, fieldByName(t, different, "status"))
+	differentValues[0] = "archived"
+	if reflect.DeepEqual(normalizedFieldsByName(t, different), normalizedFieldsByName(t, canonical)) {
+		t.Fatal("different enum membership must not be semantically equivalent")
+	}
+}
+
 func TestManifestRejectsInvalidContracts(t *testing.T) {
 	manifestSchema := compileManifestSchema(t)
 	functionSchema := compileFunctionSchemaV1(t)
@@ -306,8 +322,8 @@ func assertEquivalentFunctionSemantics(t *testing.T, got, want map[string]any) {
 		}
 	}
 
-	gotFields := fieldsByName(t, got)
-	wantFields := fieldsByName(t, want)
+	gotFields := normalizedFieldsByName(t, got)
+	wantFields := normalizedFieldsByName(t, want)
 	if !reflect.DeepEqual(gotFields, wantFields) {
 		t.Fatalf("Function field semantics differ: got %#v want %#v", gotFields, wantFields)
 	}
@@ -395,6 +411,53 @@ func fieldsByName(t *testing.T, definition map[string]any) map[string]any {
 		result[name] = field
 	}
 	return result
+}
+
+func normalizedFieldsByName(t *testing.T, definition map[string]any) map[string]any {
+	t.Helper()
+
+	fields := fieldsByName(t, definition)
+	normalized := make(map[string]any, len(fields))
+	for name, value := range fields {
+		field, ok := value.(map[string]any)
+		if !ok {
+			t.Fatal("Function Definition contains invalid field structure")
+		}
+
+		fieldCopy := deepCopyObject(t, field)
+		enumDefinition, ok := fieldCopy["enum"].(map[string]any)
+		if ok {
+			values := enumValues(t, fieldCopy)
+			valueSet := make(map[string]struct{}, len(values))
+			for _, value := range values {
+				text, ok := value.(string)
+				if !ok {
+					t.Fatal("Function Definition contains non-string enum value")
+				}
+				if _, duplicate := valueSet[text]; duplicate {
+					t.Fatalf("Function Definition contains duplicate enum value %q", text)
+				}
+				valueSet[text] = struct{}{}
+			}
+			enumDefinition["values"] = valueSet
+		}
+		normalized[name] = fieldCopy
+	}
+	return normalized
+}
+
+func enumValues(t *testing.T, field map[string]any) []any {
+	t.Helper()
+
+	enumDefinition, ok := field["enum"].(map[string]any)
+	if !ok {
+		t.Fatal("Function field has invalid enum structure")
+	}
+	values, ok := enumDefinition["values"].([]any)
+	if !ok {
+		t.Fatal("Function field has invalid enum values structure")
+	}
+	return values
 }
 
 func fieldByName(t *testing.T, definition map[string]any, name string) map[string]any {
