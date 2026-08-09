@@ -154,10 +154,14 @@ Fields và function behavior nằm trong source code:
 
 ```java
 var signup = beebox.function(
+    "signup",
     auth.signUp(),
     field.email("email").required().unique(),
     field.password("password").required().hash(hash.argon2id()),
-    verify.emailOtp().ttl(Duration.ofMinutes(10))
+    verify.emailOtp()
+        .field("email")
+        .ttl(Duration.ofMinutes(10))
+        .maxAttempts(5)
 );
 ```
 
