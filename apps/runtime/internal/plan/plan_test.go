@@ -57,6 +57,13 @@ func TestBuildPreservesExplicitStrategiesAndCapabilities(t *testing.T) {
 	mutated := strings.Replace(string(data), `"strategy": "uuidv7"`, `"strategy": "ulid"`, 1)
 	mutated = strings.Replace(mutated, `"algorithm": "argon2id"`, `"algorithm": "scrypt"`, 1)
 
+	// Raw string literals above intentionally contain JSON quotes, not escaped
+	// JSON data. Guard the mutation so this test cannot silently exercise the
+	// canonical strategies instead of the alternates.
+	if mutated == string(data) {
+		t.Fatal("alternate strategy fixture mutation did not change canonical JSON")
+	}
+
 	parsed, err := validator.ParseAndValidate([]byte(mutated))
 	if err != nil {
 		t.Fatalf("validate supported alternate strategies: %v", err)
