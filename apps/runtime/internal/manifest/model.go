@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math/big"
 )
 
 const (
@@ -44,6 +45,51 @@ type Field struct {
 	Security   *Security       `json:"security,omitempty"`
 }
 
+// CanonicalInteger is a Runtime-internal, range-independent representation of
+// a canonical JSON Schema integer value. It stores the normalized base-10
+// integer semantic value, not the original JSON number spelling.
+type CanonicalInteger string
+
+func (i *CanonicalInteger) UnmarshalJSON(data []byte) error {
+	value, err := parseCanonicalInteger(string(bytes.TrimSpace(data)))
+	if err != nil {
+		return err
+	}
+	*i = value
+	return nil
+}
+
+func (i CanonicalInteger) MarshalJSON() ([]byte, error) {
+	if _, err := parseCanonicalInteger(string(i)); err != nil {
+		return nil, err
+	}
+	return []byte(i), nil
+}
+
+func (i CanonicalInteger) String() string {
+	return string(i)
+}
+
+func (i CanonicalInteger) Compare(other CanonicalInteger) (int, error) {
+	left, ok := new(big.Int).SetString(string(i), 10)
+	if !ok {
+		return 0, fmt.Errorf("invalid canonical integer %q", i)
+	}
+	right, ok := new(big.Int).SetString(string(other), 10)
+	if !ok {
+		return 0, fmt.Errorf("invalid canonical integer %q", other)
+	}
+	return left.Cmp(right), nil
+}
+
+func parseCanonicalInteger(number string) (CanonicalInteger, error) {
+	value, ok := new(big.Rat).SetString(number)
+	if !ok || !value.IsInt() {
+		return "", fmt.Errorf("decode canonical integer: %q is not an integral JSON number", number)
+	}
+	return CanonicalInteger(value.Num().String()), nil
+}
+
 type Generation struct {
 	Strategy string
 }
@@ -78,8 +124,8 @@ type EnumDefinition struct {
 }
 
 type Validation struct {
-	MinLength *int `json:"minLength,omitempty"`
-	MaxLength *int `json:"maxLength,omitempty"`
+	MinLength *CanonicalInteger `json:"minLength,omitempty"`
+	MaxLength *CanonicalInteger `json:"maxLength,omitempty"`
 }
 
 type Security struct {
@@ -91,8 +137,8 @@ type Hash struct {
 }
 
 type Verification struct {
-	Method      string `json:"method"`
-	Field       string `json:"field"`
-	TTLSeconds  int    `json:"ttlSeconds"`
-	MaxAttempts int    `json:"maxAttempts"`
+	Method      string           `json:"method"`
+	Field       string           `json:"field"`
+	TTLSeconds  CanonicalInteger `json:"ttlSeconds"`
+	MaxAttempts CanonicalInteger `json:"maxAttempts"`
 }
