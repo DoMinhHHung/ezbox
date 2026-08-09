@@ -1,20 +1,24 @@
 name: Artifact Delivery
 
 on:
-  push:
+  workflow_run:
+    workflows:
+      - CI
     branches:
       - main
-  workflow_dispatch:
+    types:
+      - completed
 
 permissions:
   contents: read
 
 concurrency:
-  group: artifact-delivery-${{ github.ref }}
+  group: artifact-delivery-${{ github.event.workflow_run.head_sha }}
   cancel-in-progress: false
 
 jobs:
   build-artifacts:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
     name: Deliver / ${{ matrix.name }} / linux-amd64
     runs-on: ubuntu-latest
     strategy:
@@ -34,8 +38,11 @@ jobs:
           - name: beebox
             package: ./cli/cmd/beebox
     steps:
-      - name: Checkout
+      - name: Checkout validated commit
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
 
       - name: Setup Go
         uses: actions/setup-go@v7
@@ -56,10 +63,17 @@ jobs:
             -o "dist/${{ matrix.name }}" \
             "${{ matrix.package }}"
 
+      - name: Package artifact
+        run: |
+          tar \
+            -C dist \
+            -czf "dist/${{ matrix.name }}-linux-amd64.tar.gz" \
+            "${{ matrix.name }}"
+
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.name }}-linux-amd64-${{ github.sha }}
-          path: dist/${{ matrix.name }}
+          name: ${{ matrix.name }}-linux-amd64-${{ github.event.workflow_run.head_sha }}
+          path: dist/${{ matrix.name }}-linux-amd64.tar.gz
           if-no-files-found: error
           retention-days: 14
