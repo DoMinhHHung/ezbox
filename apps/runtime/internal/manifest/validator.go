@@ -138,6 +138,9 @@ func (v *Validator) ParseAndValidate(data []byte) (*Manifest, error) {
 	if err := decodeJSONPreservingNumbers(data, &manifest); err != nil {
 		return nil, fmt.Errorf("decode validated Manifest: %w", err)
 	}
+	if err := normalizeCanonicalIntegerDefaults(&manifest); err != nil {
+		return nil, err
+	}
 	if err := validateSemantics(&manifest); err != nil {
 		return nil, err
 	}
@@ -158,6 +161,35 @@ func decodeJSONPreservingNumbers(data []byte, target any) error {
 			return fmt.Errorf("multiple JSON values are not allowed")
 		}
 		return err
+	}
+	return nil
+}
+
+func normalizeCanonicalIntegerDefaults(manifest *Manifest) error {
+	for functionIndex := range manifest.Functions {
+		definition := &manifest.Functions[functionIndex].FunctionDefinition
+		for fieldIndex := range definition.Fields {
+			field := &definition.Fields[fieldIndex]
+			if field.Type != "integer" || field.Default == nil {
+				continue
+			}
+
+			number, ok := field.Default.(json.Number)
+			if !ok {
+				return fmt.Errorf(
+					"function %q (%s): field %q: validated integer default has unexpected Runtime representation %T",
+					definition.Name,
+					definition.Kind,
+					field.Name,
+					field.Default,
+				)
+			}
+			value, err := parseCanonicalInteger(number.String())
+			if err != nil {
+				return fmt.Errorf("function %q (%s): field %q default: %w", definition.Name, definition.Kind, field.Name, err)
+			}
+			field.Default = value
+		}
 	}
 	return nil
 }
@@ -288,12 +320,16 @@ func validateFunctionSemantics(definition *FunctionDefinition) error {
 			}
 		}
 		if field.Validation != nil && field.Validation.MinLength != nil && field.Validation.MaxLength != nil {
-			if *field.Validation.MinLength > *field.Validation.MaxLength {
+			comparison, err := field.Validation.MinLength.Compare(*field.Validation.MaxLength)
+			if err != nil {
+				return fmt.Errorf("field %q: compare validation bounds: %w", field.Name, err)
+			}
+			if comparison > 0 {
 				return fmt.Errorf(
-					"field %q: validation.minLength %d exceeds validation.maxLength %d",
+					"field %q: validation.minLength %s exceeds validation.maxLength %s",
 					field.Name,
-					*field.Validation.MinLength,
-					*field.Validation.MaxLength,
+					field.Validation.MinLength.String(),
+					field.Validation.MaxLength.String(),
 				)
 			}
 		}
