@@ -1,0 +1,400 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:beebox:spec:function:v1",
+  "title": "BeeBox Function Specification v1",
+  "description": "Language-neutral canonical representation of BeeBox function semantics.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "specVersion",
+    "kind",
+    "fields"
+  ],
+  "properties": {
+    "specVersion": {
+      "const": "beebox.function/v1",
+      "description": "Version of the BeeBox Function Specification used to interpret this document."
+    },
+    "kind": {
+      "type": "string",
+      "pattern": "^beebox\\.[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)+$",
+      "description": "Explicit semantic function kind. It identifies behavior, not an implementation version."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$",
+      "description": "Optional logical identity for a function instance. It is distinct from the semantic function kind."
+    },
+    "fields": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "description": "Canonical field declarations. Field order is not semantically significant.",
+      "items": {
+        "$ref": "#/$defs/field"
+      }
+    },
+    "verification": {
+      "$ref": "#/$defs/verification",
+      "description": "Optional verification semantics for function kinds that support verification."
+    }
+  },
+  "$defs": {
+    "semanticType": {
+      "type": "string",
+      "enum": [
+        "id",
+        "email",
+        "phone",
+        "password",
+        "string",
+        "boolean",
+        "integer",
+        "enum",
+        "timestamp"
+      ],
+      "description": "BeeBox semantic field type. Language-specific type names are not valid here."
+    },
+    "generation": {
+      "oneOf": [
+        {
+          "const": false
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "strategy"
+          ],
+          "properties": {
+            "strategy": {
+              "const": "uuidv7",
+              "description": "BeeBox-managed UUIDv7 generation."
+            }
+          }
+        }
+      ],
+      "description": "False for non-generated input/defaulted fields, or an explicit BeeBox generation strategy."
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "minLength": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Minimum length for textual input."
+        },
+        "maxLength": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Maximum length for textual input."
+        }
+      },
+      "description": "Typed validation rules. Password validation is separate from password hashing."
+    },
+    "enumDefinition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "values"
+      ],
+      "properties": {
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Allowed language-neutral enum values."
+        }
+      }
+    },
+    "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hash"
+      ],
+      "properties": {
+        "hash": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "algorithm"
+          ],
+          "properties": {
+            "algorithm": {
+              "const": "argon2id",
+              "description": "Password hashing algorithm required by the function semantics."
+            }
+          }
+        }
+      },
+      "description": "Security behavior that is part of the function semantics."
+    },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "type",
+        "required",
+        "generated",
+        "unique",
+        "sensitive"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "Logical field name. It is not a language-specific symbol or database column definition."
+        },
+        "type": {
+          "$ref": "#/$defs/semanticType"
+        },
+        "required": {
+          "type": "boolean",
+          "description": "Whether caller input must provide the field. Generated and defaulted fields are normally not required input."
+        },
+        "generated": {
+          "$ref": "#/$defs/generation"
+        },
+        "unique": {
+          "type": "boolean",
+          "description": "Whether the field requires semantic uniqueness. This does not prescribe database DDL."
+        },
+        "sensitive": {
+          "type": "boolean",
+          "description": "Whether raw values require sensitive-data handling such as redaction from ordinary telemetry."
+        },
+        "default": {
+          "type": [
+            "string",
+            "integer",
+            "boolean"
+          ],
+          "description": "Explicit default value used when caller input omits the field. No implicit enum-first-value default exists."
+        },
+        "enum": {
+          "$ref": "#/$defs/enumDefinition"
+        },
+        "validation": {
+          "$ref": "#/$defs/validation"
+        },
+        "security": {
+          "$ref": "#/$defs/security"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "enum"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "enum"
+            ],
+            "properties": {
+              "default": {
+                "type": "string"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "enum": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "password"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "security"
+            ],
+            "properties": {
+              "sensitive": {
+                "const": true
+              },
+              "generated": {
+                "const": false
+              },
+              "unique": {
+                "const": false
+              },
+              "default": false
+            }
+          },
+          "else": {
+            "properties": {
+              "security": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "generated": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "generated"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "const": "id"
+              },
+              "required": {
+                "const": false
+              },
+              "default": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "boolean"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "default": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "integer"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "default": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "id",
+                  "email",
+                  "phone",
+                  "string",
+                  "enum",
+                  "timestamp"
+                ]
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "default": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "string",
+                  "email",
+                  "phone",
+                  "password"
+                ]
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "else": {
+            "properties": {
+              "validation": false
+            }
+          }
+        }
+      ]
+    },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "field",
+        "ttlSeconds",
+        "maxAttempts"
+      ],
+      "properties": {
+        "method": {
+          "const": "email_otp",
+          "description": "Email one-time-password verification."
+        },
+        "field": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "Field that receives verification. Semantic validation requires this to reference an email field."
+        },
+        "ttlSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "OTP lifetime in whole seconds. SDK-specific duration syntax must normalize to this value."
+        },
+        "maxAttempts": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Maximum verification attempts allowed by the function semantics."
+        }
+      }
+    }
+  }
+}
