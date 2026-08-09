@@ -26,13 +26,20 @@ const signup = beebox.function(
 Java, Go, Python, TypeScript, and future SDKs may use different idiomatic syntax, but they must represent the same BeeBox semantics.
 
 ```text
-TypeScript ─┐
-Java ───────┤
-Go ─────────┼──> Canonical BeeBox Function / Capability / Protocol Specs
-Python ─────┘                         |
-                                      v
-                               BeeBox Runtime (Go)
+Language-native Typed DSL
+        |
+        v
+Canonical Function Definition
+(conforms to Function Spec)
+        |
+        v
+Canonical BeeBox Manifest / IR
+        |
+        v
+BeeBox Runtime (Go)
 ```
+
+Function Spec, Capability Spec, and Protocol Spec remain distinct normative contracts. The Canonical Manifest / IR is the runtime-consumable representation governed by those contracts; it is not another name for the specs. The full Manifest / IR contract is not defined yet.
 
 Infrastructure configuration stays outside business schemas. YAML and environment variables are reserved for runtime/provider configuration only:
 
@@ -62,13 +69,16 @@ Customer Application
     BeeBox SDK
         |
         v
+Canonical BeeBox Manifest / IR
+        |
+        v
    BeeBox Runtime
         |
         v
      Functions
         |
         v
-Capability Resolution
+Semantic Capability Resolution
         |
         v
 Provider Adapters
@@ -153,13 +163,20 @@ var signup = beebox.function(
 Java, Go, Python, TypeScript và các SDK sau này có thể có syntax khác nhau theo từng language, nhưng phải biểu diễn cùng BeeBox semantics.
 
 ```text
-TypeScript ─┐
-Java ───────┤
-Go ─────────┼──> Canonical BeeBox Function / Capability / Protocol Specs
-Python ─────┘                         |
-                                      v
-                               BeeBox Runtime (Go)
+Language-native Typed DSL
+        |
+        v
+Canonical Function Definition
+(conforms to Function Spec)
+        |
+        v
+Canonical BeeBox Manifest / IR
+        |
+        v
+BeeBox Runtime (Go)
 ```
+
+Function Spec, Capability Spec và Protocol Spec vẫn là các normative contract riêng biệt. Canonical Manifest / IR là runtime-consumable representation được các contract đó chi phối; nó không phải tên khác của các spec. Full Manifest / IR contract chưa được định nghĩa ở thời điểm này.
 
 Infrastructure configuration không chứa business schema. YAML và environment variables chỉ dùng cho runtime/provider configuration:
 
@@ -189,13 +206,16 @@ Customer Application
     BeeBox SDK
         |
         v
+Canonical BeeBox Manifest / IR
+        |
+        v
    BeeBox Runtime
         |
         v
      Functions
         |
         v
-Capability Resolution
+Semantic Capability Resolution
         |
         v
 Provider Adapters
