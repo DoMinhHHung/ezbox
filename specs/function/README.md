@@ -1,15 +1,29 @@
 # BeeBox Function Specification
 
-The BeeBox Function Specification is the canonical, language-neutral contract for what a `beebox.function(...)` declaration means.
+The BeeBox Function Specification is the normative, language-neutral contract that defines what one BeeBox function declaration means.
 
 ```text
-TypeScript DSL ─┐
-Java DSL ───────┤
-Go DSL ─────────┼──> Canonical BeeBox Function Spec ──> BeeBox Runtime
-Python DSL ─────┘
+Language-native DSL
+        |
+        v
+Canonical Function Definition
+(conforms to Function Spec v1)
+        |
+        v
+Canonical BeeBox Manifest / IR
+        |
+        v
+BeeBox Runtime
 ```
 
-SDK syntax is not normative. The Function Spec is.
+These are distinct layers:
+
+- **Function Spec** defines valid structure, semantics, normalization, security, verification, and versioning rules.
+- A **Canonical Function Definition** is a concrete document conforming to Function Spec v1.
+- A future **Canonical BeeBox Manifest / IR** may compose one or more canonical Function Definitions plus manifest-level information.
+- **BeeBox Runtime** ultimately consumes the Canonical Manifest / IR.
+
+SDK syntax is not normative. Function Spec is normative. This PR does **not** define Manifest / IR v1 and does not invent manifest fields.
 
 ## Core invariant
 
@@ -19,7 +33,7 @@ Business fields, validation, defaults, generation, security behavior, and verifi
 
 ## Versioning
 
-v1 uses:
+A Canonical Function Definition v1 declares:
 
 ```json
 {
@@ -27,31 +41,29 @@ v1 uses:
 }
 ```
 
-`specVersion` is part of the semantic contract. Consumers must not silently reinterpret a document under different semantics. An incompatible structural or semantic change requires a new explicit Function Spec version.
+`specVersion` selects the normative Function Spec semantics used to interpret the definition. Consumers must not silently reinterpret an existing `beebox.function/v1` definition under incompatible semantics. An incompatible structural or semantic change requires a new explicit Function Spec version.
 
-The v1 schema uses JSON Schema Draft 2020-12 and `$id`:
+The v1 schema uses JSON Schema Draft 2020-12 and keeps:
 
 ```text
 urn:beebox:spec:function:v1
 ```
 
-Unknown top-level properties are rejected in v1 rather than ignored.
+Unknown top-level properties are rejected.
 
 ## Function identity
 
-`kind` and `name` are separate concepts:
+`kind` and `name` are separate:
 
-- `kind` is required semantic behavior, for example `beebox.auth.signup`.
-- `name` is optional logical identity for a function instance when needed.
-- `name` is not an implementation version.
-- `kind` must never be inferred from field names.
-- an SDK must not use a local source variable name as hidden canonical identity.
-
-Implementation package versions and provider adapters are separate concerns.
+- `kind` is the required semantic behavior identifier, for example `beebox.auth.signup`;
+- `name` is optional logical identity for a function instance;
+- `name` is not an implementation version;
+- `kind` must not be inferred from fields, source variable names, or schema shape;
+- an SDK must not use a local variable name as hidden canonical identity.
 
 ## Canonical fields
 
-Every field explicitly declares:
+Every field serializes these members explicitly:
 
 - `name`
 - BeeBox semantic `type`
@@ -60,13 +72,13 @@ Every field explicitly declares:
 - semantic `unique`
 - `sensitive`
 
-Optional typed structures cover `default`, `enum`, `validation`, and `security`.
+Optional typed members such as `default`, `enum`, `validation`, and `security` are emitted only when the corresponding semantics exist. They are omitted rather than serialized as `null`.
 
-`required` means required **caller input**. A non-required field may still receive an explicit default or generated value after execution.
+`required` means required **caller input**.
 
 ### Semantic field types
 
-v1 intentionally stays small:
+v1 stays intentionally small:
 
 ```text
 id
@@ -80,23 +92,42 @@ enum
 timestamp
 ```
 
-Language-specific types such as `java.lang.String`, TypeScript `string`, or Go `string` are not canonical semantic types.
+Language-specific types such as `java.lang.String`, TypeScript `string`, Go `string`, Python runtime classes, `time.Duration`, or Java `Duration` are not canonical semantic types.
 
-## Generated IDs
+## Deterministic source-to-canonical normalization
 
-v1 supports UUIDv7:
+Equivalent TypeScript, Java, Go, and Python declarations must produce semantically equivalent Canonical Function Definitions. SDKs must not invent language-specific defaults.
+
+### Explicit booleans
+
+`required`, `unique`, and `sensitive` are always serialized as JSON booleans. Omission is not an alternative spelling for `false`.
+
+### Generation
+
+A UUIDv7 generation declaration normalizes to:
 
 ```json
 {
+  "type": "id",
+  "required": false,
   "generated": {
     "strategy": "uuidv7"
-  }
+  },
+  "unique": true,
+  "sensitive": false
 }
 ```
 
-A generated field is runtime-produced, is not user-controlled input, must use semantic type `id`, and must have `required: false`.
+Normative rules:
 
-Non-generated fields use:
+- UUIDv7 generation is Runtime/function behavior, not SDK implementation;
+- a generated field has semantic type `id`;
+- generated caller input is forbidden, so `required` is `false`;
+- a generated field cannot have a caller-provided `default`;
+- a UUIDv7-generated ID has `unique: true`; storage must enforce uniqueness so a collision fails instead of overwriting an existing identity;
+- a UUIDv7-generated ID normalizes to `sensitive: false`.
+
+A non-generated field always serializes:
 
 ```json
 {
@@ -104,27 +135,92 @@ Non-generated fields use:
 }
 ```
 
-## Requiredness, uniqueness, and defaults
+### Requiredness and defaults
 
-Requiredness is explicit: there is no implicit required/optional default.
+Normalization is:
 
-`unique: true` means the selected storage capability must guarantee semantic uniqueness. It does **not** prescribe SQL indexes or any PostgreSQL-specific DDL.
+- explicit required caller input -> `required: true`;
+- explicit optional caller input -> `required: false`;
+- explicit default -> `required: false`;
+- generated field -> `required: false`.
 
-Defaults are explicit. BeeBox v1 never treats the first enum value as an automatic default.
+A declaration that leaves requiredness unresolved and has neither generation nor a default must not receive a language-specific hidden default. An SDK must require an explicit or otherwise normatively defined BeeBox semantic choice before serialization.
+
+`default` means “use this value when caller input omits the field”. Therefore:
 
 ```json
 {
-  "default": "pending_verification"
+  "required": true,
+  "default": "active"
 }
 ```
 
-## Enum semantics
+is invalid. BeeBox v1 defines neither “required wins” nor “default wins”.
+
+If no default exists, `default` is omitted. The first enum value is never an implicit default.
+
+### Uniqueness
+
+`unique: true` is a semantic storage guarantee, not provider DDL.
+
+Normalization is:
+
+- explicit unique declaration -> `unique: true`;
+- otherwise a non-generated field -> `unique: false`;
+- UUIDv7-generated ID -> `unique: true`.
+
+The Function Spec does not prescribe a PostgreSQL index, MongoDB index, Redis key scheme, or other provider mechanism.
+
+### Sensitivity
+
+v1 normalization is:
+
+- `email` -> `sensitive: true`;
+- `phone` -> `sensitive: true`;
+- `password` -> `sensitive: true`;
+- UUIDv7-generated `id` -> `sensitive: false`;
+- other semantic types -> `sensitive: false` unless source code explicitly marks the field sensitive.
+
+Email and phone sensitivity is a v1 semantic invariant, not an example-only convention.
+
+### Password
+
+`password` is a security-sensitive semantic type, not a generic string.
+
+A password field requires:
+
+```json
+{
+  "type": "password",
+  "generated": false,
+  "unique": false,
+  "sensitive": true,
+  "security": {
+    "hash": {
+      "algorithm": "argon2id"
+    }
+  }
+}
+```
+
+Its `required` value still reflects caller-input semantics for the specific function.
+
+Plaintext password:
+
+- must not be persisted;
+- must not be returned;
+- must not be logged.
+
+Password defaults are forbidden. Validation and hashing are separate semantics. Hashing belongs to Runtime/function behavior, not SDK implementation. `argon2id` is the only v1 hash algorithm. Hash tuning parameters are intentionally outside v1 until there is a concrete portability requirement.
+
+### Enum
 
 An enum separates allowed values from its optional explicit default:
 
 ```json
 {
   "type": "enum",
+  "required": false,
   "default": "pending_verification",
   "enum": {
     "values": [
@@ -136,47 +232,19 @@ An enum separates allowed values from its optional explicit default:
 }
 ```
 
-Enum values must be unique. Their order has no behavioral meaning. Semantic validation must ensure an enum default is one of the allowed values.
+Rules:
 
-## Password semantics
+- `enum.values` must not contain duplicate JSON values;
+- enum ordering has no behavioral meaning;
+- an enum default must be a member of `enum.values`;
+- an explicit enum default forces `required: false`;
+- there is no first-value implicit default.
 
-`password` is a security-sensitive semantic type, not a generic string.
+Default membership remains semantic cross-reference validation rather than a complicated JSON Schema rule.
 
-For v1:
+### Verification and duration normalization
 
-- `sensitive` must be `true`;
-- `generated` must be `false`;
-- `unique` must be `false`;
-- password defaults are forbidden;
-- validation and hashing are distinct semantics;
-- the supported hash algorithm is `argon2id`.
-
-```json
-{
-  "name": "password",
-  "type": "password",
-  "required": true,
-  "generated": false,
-  "unique": false,
-  "sensitive": true,
-  "validation": {
-    "minLength": 12
-  },
-  "security": {
-    "hash": {
-      "algorithm": "argon2id"
-    }
-  }
-}
-```
-
-A plaintext password represented by this field **must not be persisted, returned, or logged**. Enforcement code is outside this specification-only PR, but every consumer of Function Spec v1 must preserve that semantic contract.
-
-Hash cost parameters are intentionally not standardized in v1 because there is not yet a concrete portability requirement for them.
-
-## Verification semantics
-
-v1 supports email OTP verification:
+v1 email OTP verification is:
 
 ```json
 {
@@ -189,68 +257,85 @@ v1 supports email OTP verification:
 }
 ```
 
-The canonical TTL is a positive whole number of seconds. SDKs may expose idiomatic duration syntax such as `"10m"` or `Duration.ofMinutes(10)`, but must normalize it to `ttlSeconds: 600`.
+SDK syntax may differ:
 
-Semantic validation must ensure `verification.field` references a declared field with semantic type `email`.
+```text
+TypeScript: "10m"
+Java:       Duration.ofMinutes(10)
+Go:         10 * time.Minute
+Python:     timedelta(minutes=10)
+```
 
-The Function Spec does not define Redis keys, verification tables, email-provider configuration, or provider-specific persistence.
+All normalize to:
+
+```json
+{
+  "ttlSeconds": 600
+}
+```
+
+`ttlSeconds` must be a positive whole number. SDKs must reject durations that cannot be represented exactly as positive whole seconds; they must not silently round.
+
+Semantic validation must ensure `verification.field` references a declared field of semantic type `email`.
+
+The Function Spec does not define Redis keys, verification tables, provider configuration, resend policy, credentials, or provider-specific persistence.
 
 ## Capability boundary
 
 Function Spec v1 deliberately does **not** define Capability Spec v1.
 
-A maintained function kind such as `beebox.auth.signup` may later require semantic capabilities such as `IdentityStore`, `CredentialStore`, `VerificationStore`, `EmailSender`, and `Transaction`.
+A function such as `beebox.auth.signup` may later require semantic capabilities such as `IdentityStore`, `CredentialStore`, `VerificationStore`, `EmailSender`, and `Transaction`.
 
-Those requirements belong at the Function-to-Capability planning boundary. They do not belong in PostgreSQL/Redis mappings or an untyped `options` bag.
-
-v1 intentionally does not add a provisional capability-reference field because that would freeze naming/versioning before Capability Spec v1 exists.
+Those requirements belong at the Function-to-Capability planning boundary. v1 intentionally does not add a provisional capability-reference field before Capability Spec v1 exists.
 
 ## Determinism across SDKs
 
-Semantically equivalent TypeScript, Java, Go, and Python declarations must produce semantically equivalent Function Spec documents.
-
-They must agree on:
+Semantically equivalent TypeScript, Java, Go, and Python declarations must agree on:
 
 - `specVersion`;
 - explicit `kind`;
 - semantic field types;
+- explicit canonical booleans;
 - requiredness;
-- generation strategy;
+- generation;
 - uniqueness and sensitivity;
-- explicit defaults;
+- defaults and enum semantics;
 - validation/security semantics;
 - normalized verification TTL and max attempts.
 
-JSON object property order has no semantic meaning. Field order and enum-value order also have no behavioral meaning, though SDKs may preserve source order for readability.
+JSON object property order, field order, and enum-value order have no behavioral meaning. This is semantic determinism, not a byte-for-byte JSON ordering requirement.
 
 ## Validation boundary
 
-`v1/function.schema.json` validates the language-neutral structure without becoming a runtime implementation.
+`v1/function.schema.json` is the machine-checkable schema for one Canonical Function Definition conforming to Function Spec v1. It is **not** the Canonical Manifest / IR schema.
 
-The schema rejects, among other things:
+The JSON Schema rejects structural/local invalid states including:
 
 - missing `kind`;
 - unknown semantic field types;
 - duplicate enum values;
-- unsupported password hash algorithms;
-- invalid/non-positive verification TTL;
 - unknown top-level fields;
-- password fields that are not sensitive;
-- generated fields that are required caller input.
+- password with `sensitive: false`;
+- unsupported password hash algorithm;
+- generated field with `required: true`;
+- generated UUIDv7 ID with `unique: false`;
+- email/phone with `sensitive: false`;
+- non-positive OTP TTL;
+- `required: true` together with `default`.
 
-A few cross-reference rules remain normative semantic-validation requirements because encoding them in JSON Schema would add disproportionate complexity:
+Some cross-reference rules remain normative semantic validation requirements because forcing them into JSON Schema would make the schema disproportionately complex:
 
-- field names must be unique within a function;
-- enum default must be present in `enum.values`;
-- `validation.minLength <= validation.maxLength` when both exist;
-- `verification.field` must reference a declared `email` field;
-- options/fields must be supported by the selected function `kind`.
+- field names unique within a function;
+- enum default belongs to `enum.values`;
+- `validation.minLength <= validation.maxLength`;
+- `verification.field` references a declared email field;
+- fields/options are supported by the selected function `kind`.
 
-This PR does not add a custom validation framework solely for these checks.
+`v1/contract_test.go` adds lightweight automated JSON Schema contract checks for the canonical positive example and critical negative structural cases. It does not implement a second semantic validation framework.
 
 ## `auth.signup` mapping
 
-Illustrative developer syntax:
+Illustrative TypeScript developer syntax:
 
 ```ts
 const signup = beebox.function(
@@ -271,7 +356,11 @@ const signup = beebox.function(
 )
 ```
 
-The syntax above is illustrative only. Its canonical v1 meaning is checked in at `v1/examples/auth-signup.json`:
+The TypeScript is illustrative only. Its canonical meaning is checked in at `v1/examples/auth-signup.json`.
+
+That JSON file is a **Canonical Function Definition** conforming to Function Spec v1. It is not the complete BeeBox Manifest / IR.
+
+Key normalized fields include:
 
 ```json
 {
@@ -297,14 +386,6 @@ The syntax above is illustrative only. Its canonical v1 meaning is checked in at
       "sensitive": true
     },
     {
-      "name": "phoneNumber",
-      "type": "phone",
-      "required": false,
-      "generated": false,
-      "unique": true,
-      "sensitive": true
-    },
-    {
       "name": "password",
       "type": "password",
       "required": true,
@@ -319,22 +400,6 @@ The syntax above is illustrative only. Its canonical v1 meaning is checked in at
           "algorithm": "argon2id"
         }
       }
-    },
-    {
-      "name": "status",
-      "type": "enum",
-      "required": false,
-      "generated": false,
-      "unique": false,
-      "sensitive": false,
-      "default": "pending_verification",
-      "enum": {
-        "values": [
-          "pending_verification",
-          "active",
-          "suspended"
-        ]
-      }
     }
   ],
   "verification": {
@@ -346,23 +411,23 @@ The syntax above is illustrative only. Its canonical v1 meaning is checked in at
 }
 ```
 
+See `v1/examples/auth-signup.json` for the complete canonical definition including `phoneNumber` and the explicit `status` enum default.
+
 ## In scope vs out of scope
 
-Function Spec v1 contains WHAT: kind, optional logical identity, fields, semantic types, validation, requiredness, generation, uniqueness, defaults, sensitivity/security behavior, and verification.
+Function Spec v1 contains **WHAT**: kind, optional logical identity, fields, semantic types, validation, requiredness, generation, uniqueness, defaults, sensitivity/security behavior, password hashing semantics, and verification semantics.
 
-It does not contain WHERE or implementation details: PostgreSQL DDL, Redis keys, DSNs, email API keys, secrets, runtime ports/timeouts, provider locations, SDK-specific types, Go structs as the normative model, Runtime execution code, signup implementation, migrations, or arbitrary untyped `options`.
+It does not contain **WHERE** or implementation details: PostgreSQL DDL, Redis keys, DSNs, table names, SQL types, indexes, email API keys, secrets, runtime ports/timeouts, provider locations, credentials, SDK-specific runtime types, Go structs as the normative model, Runtime execution code, signup implementation, migrations, arbitrary untyped `options`, or a Manifest / IR schema.
 
 ## Design review
 
-Before finalizing v1:
+Before freezing v1:
 
-1. Nothing canonical is TypeScript-specific.
-2. Nothing canonical is Go-specific.
-3. Nothing is PostgreSQL/Redis-specific.
-4. Java can represent all v1 semantics.
-5. Go can represent all v1 semantics.
-6. Python can represent all v1 semantics.
-7. Password and sensitivity semantics are explicit.
-8. `specVersion` prevents silent reinterpretation.
-9. Ambiguous defaults are avoided.
-10. v1 remains intentionally small: one compact type vocabulary, UUIDv7, Argon2id, and email OTP.
+1. Function Spec, Canonical Function Definition, Canonical Manifest / IR, and Runtime are distinct.
+2. Nothing canonical is TypeScript-, Java-, Go-, or Python-specific.
+3. Nothing canonical is PostgreSQL-, Redis-, MongoDB-, or provider-specific.
+4. Password, email, phone, and sensitivity semantics are explicit.
+5. `specVersion` prevents silent reinterpretation.
+6. `required: true` plus `default` is invalid.
+7. Every implicit value used by the checked-in signup DSL example has a normative normalization rule.
+8. v1 remains intentionally small: one compact type vocabulary, UUIDv7, Argon2id, and email OTP.
