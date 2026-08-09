@@ -1,0 +1,79 @@
+name: Artifact Delivery
+
+on:
+  workflow_run:
+    workflows:
+      - CI
+    branches:
+      - main
+    types:
+      - completed
+
+permissions:
+  contents: read
+
+concurrency:
+  group: artifact-delivery-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  build-artifacts:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    name: Deliver / ${{ matrix.name }} / linux-amd64
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: runtime
+            package: ./apps/runtime/cmd/runtime
+          - name: registry-service
+            package: ./apps/registry-service/cmd/registry-service
+          - name: entitlement-service
+            package: ./apps/entitlement-service/cmd/entitlement-service
+          - name: account-service
+            package: ./apps/account-service/cmd/account-service
+          - name: billing-service
+            package: ./apps/billing-service/cmd/billing-service
+          - name: beebox
+            package: ./cli/cmd/beebox
+    steps:
+      - name: Checkout validated commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.5"
+          cache: true
+
+      - name: Build immutable commit artifact
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: amd64
+        run: |
+          mkdir -p dist
+          go build \
+            -trimpath \
+            -ldflags="-s -w -buildid=" \
+            -o "dist/${{ matrix.name }}" \
+            "${{ matrix.package }}"
+
+      - name: Package artifact
+        run: |
+          tar \
+            -C dist \
+            -czf "dist/${{ matrix.name }}-linux-amd64.tar.gz" \
+            "${{ matrix.name }}"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}-linux-amd64-${{ github.event.workflow_run.head_sha }}
+          path: dist/${{ matrix.name }}-linux-amd64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
