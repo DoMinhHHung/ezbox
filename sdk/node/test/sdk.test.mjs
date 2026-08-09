@@ -116,6 +116,34 @@ test("builders are immutable and branching does not mutate earlier declarations"
   assert.throws(() => beebox.function("unresolved-title", crud.entity(), base), /requiredness is unresolved/);
 });
 
+test("verification declarations snapshot caller-owned options", () => {
+  const options = {
+    field: "email",
+    ttl: "10m",
+    maxAttempts: 5,
+  };
+  const verification = verify.emailOtp(options);
+
+  options.field = "changedEmail";
+  options.ttl = "20m";
+  options.maxAttempts = 20;
+
+  const declaration = beebox.function(
+    "verification-snapshot",
+    auth.signUp(),
+    field.email("email").required(),
+    field.email("changedEmail").optional(),
+    verification,
+  );
+
+  assert.deepStrictEqual(declaration.functionDefinition.verification, {
+    method: "email_otp",
+    field: "email",
+    ttlSeconds: 600,
+    maxAttempts: 5,
+  });
+});
+
 test("BeeBox invariants are normalized without redundant developer knobs", () => {
   const signup = canonicalSignup();
   const fields = Object.fromEntries(signup.functionDefinition.fields.map((value) => [value.name, value]));
