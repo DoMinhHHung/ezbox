@@ -39,7 +39,7 @@ Canonical BeeBox Manifest / IR
 BeeBox Runtime (Go)
 ```
 
-Function Spec, Capability Spec, and Protocol Spec remain distinct normative contracts. The Canonical Manifest / IR is the runtime-consumable representation governed by those contracts; it is not another name for the specs. The full Manifest / IR contract is not defined yet.
+Function Spec, Capability Spec, and Protocol Spec remain distinct normative contracts. Manifest v1 is defined under `specs/protocol/v1/` and composes the existing Function and Capability contracts; it is not another name for those specs.
 
 Infrastructure configuration stays outside business schemas. YAML and environment variables are reserved for runtime/provider configuration only:
 
@@ -176,7 +176,7 @@ Canonical BeeBox Manifest / IR
 BeeBox Runtime (Go)
 ```
 
-Function Spec, Capability Spec và Protocol Spec vẫn là các normative contract riêng biệt. Canonical Manifest / IR là runtime-consumable representation được các contract đó chi phối; nó không phải tên khác của các spec. Full Manifest / IR contract chưa được định nghĩa ở thời điểm này.
+Function Spec, Capability Spec và Protocol Spec vẫn là các normative contract riêng biệt. Manifest v1 được định nghĩa trong `specs/protocol/v1/` và compose các Function/Capability contract hiện có; nó không phải tên khác của các spec đó.
 
 Infrastructure configuration không chứa business schema. YAML và environment variables chỉ dùng cho runtime/provider configuration:
 
