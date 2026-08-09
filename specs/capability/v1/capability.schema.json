@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:beebox:spec:capability:v1",
+  "title": "BeeBox Capability Specification v1",
+  "description": "Language-neutral canonical documents for BeeBox capability identities and capability requirements derived from concrete Canonical Function Definitions.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/capabilityDefinition"
+    },
+    {
+      "$ref": "#/$defs/functionRequirements"
+    }
+  ],
+  "$defs": {
+    "capabilityIdentity": {
+      "type": "string",
+      "enum": [
+        "beebox.store.identity",
+        "beebox.store.credential",
+        "beebox.store.verification",
+        "beebox.store.entity",
+        "beebox.email.sender",
+        "beebox.transaction"
+      ],
+      "description": "Stable language-neutral identity of a Capability Spec v1 semantic guarantee contract."
+    },
+    "functionKind": {
+      "type": "string",
+      "pattern": "^beebox\\.[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)+$",
+      "description": "Explicit BeeBox function kind carried by the associated Canonical Function Definition."
+    },
+    "functionSpecVersion": {
+      "type": "string",
+      "pattern": "^beebox\\.function/v[1-9][0-9]*$",
+      "description": "Explicit Function Spec version that governs the associated Canonical Function Definition. Capability Spec versions do not imply Function Spec versions."
+    },
+    "functionDefinition": {
+      "type": "object",
+      "required": [
+        "specVersion",
+        "kind"
+      ],
+      "properties": {
+        "specVersion": {
+          "$ref": "#/$defs/functionSpecVersion"
+        },
+        "kind": {
+          "$ref": "#/$defs/functionKind"
+        }
+      },
+      "additionalProperties": true,
+      "description": "The complete Canonical Function Definition whose concrete semantics produced the requirement set. It must independently validate against the Function Spec selected by its own specVersion; Capability Spec does not duplicate or reinterpret Function Spec fields."
+    },
+    "capabilityDefinition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "specVersion",
+        "id"
+      ],
+      "properties": {
+        "specVersion": {
+          "const": "beebox.capability/v1",
+          "description": "Version of the BeeBox Capability Specification used to interpret this capability identity."
+        },
+        "id": {
+          "$ref": "#/$defs/capabilityIdentity"
+        }
+      }
+    },
+    "functionRequirements": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "specVersion",
+        "functionDefinition",
+        "requires"
+      ],
+      "properties": {
+        "specVersion": {
+          "const": "beebox.capability/v1",
+          "description": "Version of the BeeBox Capability Specification used to interpret this derived requirement set."
+        },
+        "functionDefinition": {
+          "$ref": "#/$defs/functionDefinition"
+        },
+        "requires": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/capabilityIdentity"
+          },
+          "description": "Semantically unordered set of capabilities mandatory for correct execution of the associated concrete Canonical Function Definition."
+        }
+      }
+    }
+  }
+}

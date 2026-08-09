@@ -282,11 +282,17 @@ The Function Spec does not define Redis keys, verification tables, provider conf
 
 ## Capability boundary
 
-Function Spec v1 deliberately does **not** define Capability Spec v1.
+Function Spec v1 does not embed capability requirements in the Canonical Function Definition schema.
 
-A function such as `beebox.auth.signup` may later require semantic capabilities such as `IdentityStore`, `CredentialStore`, `VerificationStore`, `EmailSender`, and `Transaction`.
+Capability planning consumes the **concrete Canonical Function Definition**, including its own `specVersion`, `kind`, fields, verification, security semantics, and other typed Function Spec semantics. `kind` participates in maintained-function planning, but it is not the sole semantic key when other parts of the concrete definition affect required infrastructure guarantees.
 
-Those requirements belong at the Function-to-Capability planning boundary. v1 intentionally does not add a provisional capability-reference field before Capability Spec v1 exists.
+For example, `verification` is optional in `beebox.function/v1`. A concrete `beebox.auth.signup` definition containing `verification.method = email_otp` may derive Verification Store and Email Sender requirements; another valid definition with the same kind but no verification must not receive those requirements solely because its kind string matches.
+
+Capability Spec v1 represents the derived requirement set together with the complete Canonical Function Definition that produced it. The nested definition remains governed by its own Function Spec version, so `beebox.capability/v1` does not implicitly mean `beebox.function/v1`.
+
+This keeps the `beebox.function/v1` schema backward-compatible: existing Function Definitions do not gain a new `requires` field, verification remains optional, and Capability Spec does not redefine Function Spec semantics. A future Canonical Manifest / IR may compose or reference the Function Definition and its derived Capability Requirements.
+
+See `../capability/README.md` for the Capability Spec v1 contract. PostgreSQL/Redis mappings and provider selection remain outside both specs.
 
 ## Determinism across SDKs
 
