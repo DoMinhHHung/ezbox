@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:beebox:spec:function:v1",
-  "title": "BeeBox Function Specification v1",
-  "description": "Language-neutral canonical representation of BeeBox function semantics.",
+  "title": "BeeBox Canonical Function Definition v1",
+  "description": "JSON Schema for a canonical BeeBox Function Definition conforming to Function Spec v1.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -13,7 +13,7 @@
   "properties": {
     "specVersion": {
       "const": "beebox.function/v1",
-      "description": "Version of the BeeBox Function Specification used to interpret this document."
+      "description": "Version of the BeeBox Function Specification used to interpret this canonical Function Definition."
     },
     "kind": {
       "type": "string",
@@ -75,7 +75,7 @@
           }
         }
       ],
-      "description": "False for non-generated input/defaulted fields, or an explicit BeeBox generation strategy."
+      "description": "Explicit false for a non-generated field, or an explicit BeeBox generation strategy."
     },
     "validation": {
       "type": "object",
@@ -160,7 +160,7 @@
         },
         "required": {
           "type": "boolean",
-          "description": "Whether caller input must provide the field. Generated and defaulted fields are normally not required input."
+          "description": "Whether caller input must provide the field. Fields with a default or generation strategy must serialize required as false."
         },
         "generated": {
           "$ref": "#/$defs/generation"
@@ -171,7 +171,7 @@
         },
         "sensitive": {
           "type": "boolean",
-          "description": "Whether raw values require sensitive-data handling such as redaction from ordinary telemetry."
+          "description": "Whether raw values require sensitive-data handling such as redaction from ordinary telemetry. Canonical definitions always serialize this value explicitly."
         },
         "default": {
           "type": [
@@ -179,7 +179,7 @@
             "integer",
             "boolean"
           ],
-          "description": "Explicit default value used when caller input omits the field. No implicit enum-first-value default exists."
+          "description": "Explicit default value used when caller input omits the field. A field with a default must have required false."
         },
         "enum": {
           "$ref": "#/$defs/enumDefinition"
@@ -192,6 +192,20 @@
         }
       },
       "allOf": [
+        {
+          "if": {
+            "required": [
+              "default"
+            ]
+          },
+          "then": {
+            "properties": {
+              "required": {
+                "const": false
+              }
+            }
+          }
+        },
         {
           "if": {
             "properties": {
@@ -272,7 +286,35 @@
               "required": {
                 "const": false
               },
+              "unique": {
+                "const": true
+              },
+              "sensitive": {
+                "const": false
+              },
               "default": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "email",
+                  "phone"
+                ]
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "sensitive": {
+                "const": true
+              }
             }
           }
         },
@@ -387,7 +429,7 @@
         "ttlSeconds": {
           "type": "integer",
           "minimum": 1,
-          "description": "OTP lifetime in whole seconds. SDK-specific duration syntax must normalize to this value."
+          "description": "OTP lifetime in whole seconds. SDK-specific duration syntax must normalize exactly to this value without rounding."
         },
         "maxAttempts": {
           "type": "integer",
