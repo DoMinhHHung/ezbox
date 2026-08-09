@@ -30,6 +30,9 @@ export interface FunctionDeclaration {
 export type FunctionItem = FieldDeclaration | VerificationDeclaration;
 
 function validateFunctionName(name: string): void {
+  if (typeof name !== "string") {
+    throw new Error("function logical name: expected a string");
+  }
   if (!/^[A-Za-z][A-Za-z0-9_.-]*$/.test(name)) {
     throw new Error(`function ${JSON.stringify(name)}: invalid canonical logical name`);
   }
