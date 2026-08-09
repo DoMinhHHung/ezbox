@@ -67,6 +67,24 @@ jobs:
       - name: Test
         run: go test -race -shuffle=on -count=1 ./...
 
+      - name: Build all packages
+        run: go build ./...
+
+      - name: Runtime startup smoke
+        shell: bash
+        run: |
+          BEEBOX_MANIFEST_PATH=specs/protocol/v1/examples/auth-signup-manifest.json \
+            go run ./apps/runtime/cmd/runtime
+
+          invalid_manifest="$(mktemp)"
+          trap 'rm -f "$invalid_manifest"' EXIT
+          printf '%s\n' '{"manifestVersion":"beebox.manifest/v99","functions":[]}' > "$invalid_manifest"
+
+          if BEEBOX_MANIFEST_PATH="$invalid_manifest" go run ./apps/runtime/cmd/runtime; then
+            echo "Runtime unexpectedly accepted an invalid Manifest"
+            exit 1
+          fi
+
   build:
     name: Build / ${{ matrix.name }}
     runs-on: ubuntu-latest
