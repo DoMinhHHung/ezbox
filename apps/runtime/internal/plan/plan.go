@@ -13,13 +13,13 @@ type Plan struct {
 }
 
 type Function struct {
-	Name                    string
-	Kind                    string
-	FunctionSpecVersion     string
-	CapabilitySpecVersion   string
-	Fields                  []manifest.Field
-	Verification            *manifest.Verification
-	RequiredCapabilities    []string
+	Name                  string
+	Kind                  string
+	FunctionSpecVersion   string
+	CapabilitySpecVersion string
+	Fields                []manifest.Field
+	Verification          *manifest.Verification
+	RequiredCapabilities  []string
 }
 
 func Build(source *manifest.Manifest) Plan {
