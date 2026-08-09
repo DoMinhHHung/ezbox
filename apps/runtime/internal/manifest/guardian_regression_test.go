@@ -1,9 +1,45 @@
 package manifest
 
 import (
+	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 )
+
+func TestNestedFunctionValidationKeepsLargeIntegerExact(t *testing.T) {
+	const want = "9007199254740993"
+
+	validator := newTestValidator(t)
+	doc := readObject(t, protocolFixture("crud-entity-manifest.json"))
+	definition := rawFunctionDefinition(t, rawFirstEntry(t, doc))
+	definition["fields"] = append(rawFields(t, definition), map[string]any{
+		"name":      "revision",
+		"type":      "integer",
+		"required":  false,
+		"generated": false,
+		"unique":    false,
+		"sensitive": false,
+		"default":   json.Number(want),
+	})
+
+	data := marshal(t, doc)
+	var raw map[string]any
+	if err := decodeJSONPreservingNumbers(data, &raw); err != nil {
+		t.Fatalf("decode Manifest with exact integers: %v", err)
+	}
+	decodedDefinition := rawFunctionDefinition(t, rawFirstEntry(t, raw))
+	definitionJSON, err := json.Marshal(decodedDefinition)
+	if err != nil {
+		t.Fatalf("encode nested Function Definition: %v", err)
+	}
+	if !bytes.Contains(definitionJSON, []byte(`"default":`+want)) {
+		t.Fatalf("nested Function validation input lost integer fidelity: %s", definitionJSON)
+	}
+	if err := validator.validateNestedFunctionDefinitions(raw); err != nil {
+		t.Fatalf("validate exact nested Function Definition: %v", err)
+	}
+}
 
 func TestParseRejectsVerificationForCRUDEntity(t *testing.T) {
 	validator := newTestValidator(t)
