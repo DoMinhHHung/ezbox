@@ -85,6 +85,63 @@ jobs:
             exit 1
           fi
 
+  node-sdk:
+    name: Node SDK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24.18.1"
+          cache: npm
+          cache-dependency-path: sdk/node/package-lock.json
+
+      - name: Install locked dependencies
+        working-directory: sdk/node
+        run: npm ci --ignore-scripts
+
+      - name: Verify lockfile consistency
+        working-directory: sdk/node
+        run: |
+          npm install --package-lock-only --ignore-scripts
+          git diff --exit-code -- package-lock.json
+
+      - name: Typecheck
+        working-directory: sdk/node
+        run: npm run typecheck
+
+      - name: Test
+        working-directory: sdk/node
+        run: npm test
+
+      - name: Build
+        working-directory: sdk/node
+        run: npm run build
+
+      - name: Setup Go for cross-runtime smoke
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.5"
+          cache: true
+
+      - name: Emit SDK Manifest
+        working-directory: sdk/node
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/beebox-sdk"
+          npm run emit:runtime -- "$RUNNER_TEMP/beebox-sdk/generated.manifest.json"
+
+      - name: Go Runtime accepts SDK Manifest
+        shell: bash
+        run: |
+          BEEBOX_MANIFEST_PATH="$RUNNER_TEMP/beebox-sdk/generated.manifest.json" \
+            go run ./apps/runtime/cmd/runtime
+
   build:
     name: Build / ${{ matrix.name }}
     runs-on: ubuntu-latest
@@ -125,6 +182,7 @@ jobs:
     needs:
       - quality
       - test
+      - node-sdk
       - build
     runs-on: ubuntu-latest
     steps:
@@ -132,10 +190,12 @@ jobs:
         env:
           QUALITY_RESULT: ${{ needs.quality.result }}
           TEST_RESULT: ${{ needs.test.result }}
+          NODE_SDK_RESULT: ${{ needs.node-sdk.result }}
           BUILD_RESULT: ${{ needs.build.result }}
         run: |
           if [ "$QUALITY_RESULT" != "success" ] || \
              [ "$TEST_RESULT" != "success" ] || \
+             [ "$NODE_SDK_RESULT" != "success" ] || \
              [ "$BUILD_RESULT" != "success" ]; then
             echo "One or more required CI jobs failed."
             exit 1
