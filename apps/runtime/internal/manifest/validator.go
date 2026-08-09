@@ -111,7 +111,7 @@ func (v *Validator) ParseAndValidate(data []byte) (*Manifest, error) {
 	}
 
 	var raw map[string]any
-	if err := json.Unmarshal(data, &raw); err != nil {
+	if err := decodeJSONPreservingNumbers(data, &raw); err != nil {
 		return nil, fmt.Errorf("decode Manifest JSON: %w", err)
 	}
 	if raw == nil {
@@ -135,7 +135,7 @@ func (v *Validator) ParseAndValidate(data []byte) (*Manifest, error) {
 	}
 
 	var manifest Manifest
-	if err := json.Unmarshal(data, &manifest); err != nil {
+	if err := decodeJSONPreservingNumbers(data, &manifest); err != nil {
 		return nil, fmt.Errorf("decode validated Manifest: %w", err)
 	}
 	if err := validateSemantics(&manifest); err != nil {
@@ -143,6 +143,23 @@ func (v *Validator) ParseAndValidate(data []byte) (*Manifest, error) {
 	}
 
 	return &manifest, nil
+}
+
+func decodeJSONPreservingNumbers(data []byte, target any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("multiple JSON values are not allowed")
+		}
+		return err
+	}
+	return nil
 }
 
 func readSchemaDocument(path string) (any, error) {
@@ -261,19 +278,6 @@ func validateFunctionSemantics(definition *FunctionDefinition) error {
 		}
 		fields[field.Name] = field
 
-		if field.Generated.IsGenerated() && !isSupportedIDStrategy(field.Generated.Strategy) {
-			return fmt.Errorf("field %q: unsupported ID generation strategy %q", field.Name, field.Generated.Strategy)
-		}
-		if field.Type == "password" {
-			if field.Security == nil || !isSupportedHashAlgorithm(field.Security.Hash.Algorithm) {
-				algorithm := ""
-				if field.Security != nil {
-					algorithm = field.Security.Hash.Algorithm
-				}
-				return fmt.Errorf("field %q: unsupported password hash algorithm %q", field.Name, algorithm)
-			}
-		}
-
 		if field.Enum != nil && field.Default != nil {
 			defaultValue, ok := field.Default.(string)
 			if !ok {
@@ -296,6 +300,10 @@ func validateFunctionSemantics(definition *FunctionDefinition) error {
 	}
 
 	if definition.Verification != nil {
+		if definition.Kind == "beebox.crud.entity" {
+			return fmt.Errorf("verification is not supported for function kind %q", definition.Kind)
+		}
+
 		target, ok := fields[definition.Verification.Field]
 		if !ok {
 			return fmt.Errorf("verification field %q does not reference a declared field", definition.Verification.Field)
@@ -355,24 +363,6 @@ func expectedCapabilities(definition *FunctionDefinition) (map[string]struct{}, 
 		return nil, fmt.Errorf("cannot derive capabilities for unsupported function kind %q", definition.Kind)
 	}
 	return expected, nil
-}
-
-func isSupportedIDStrategy(strategy string) bool {
-	switch strategy {
-	case "uuidv7", "uuidv4", "ulid":
-		return true
-	default:
-		return false
-	}
-}
-
-func isSupportedHashAlgorithm(algorithm string) bool {
-	switch algorithm {
-	case "argon2id", "bcrypt", "scrypt":
-		return true
-	default:
-		return false
-	}
 }
 
 func contains(values []string, candidate string) bool {
