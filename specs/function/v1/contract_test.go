@@ -35,13 +35,13 @@ func TestFunctionDefinitionSchemaRejectsInvalidContracts(t *testing.T) {
 		{
 			name: "invalid semantic field type",
 			mutate: func(t *testing.T, doc map[string]any) {
-				fieldAt(t, doc, 1)["type"] = "uuid"
+				fieldByName(t, doc, "email")["type"] = "uuid"
 			},
 		},
 		{
 			name: "duplicate enum values",
 			mutate: func(t *testing.T, doc map[string]any) {
-				enum := object(t, fieldAt(t, doc, 4)["enum"])
+				enum := object(t, fieldByName(t, doc, "status")["enum"])
 				enum["values"] = []any{"pending_verification", "active", "active"}
 			},
 		},
@@ -54,13 +54,13 @@ func TestFunctionDefinitionSchemaRejectsInvalidContracts(t *testing.T) {
 		{
 			name: "password not sensitive",
 			mutate: func(t *testing.T, doc map[string]any) {
-				fieldAt(t, doc, 3)["sensitive"] = false
+				fieldByName(t, doc, "password")["sensitive"] = false
 			},
 		},
 		{
 			name: "unsupported password hash algorithm",
 			mutate: func(t *testing.T, doc map[string]any) {
-				security := object(t, fieldAt(t, doc, 3)["security"])
+				security := object(t, fieldByName(t, doc, "password")["security"])
 				hash := object(t, security["hash"])
 				hash["algorithm"] = "bcrypt"
 			},
@@ -68,19 +68,19 @@ func TestFunctionDefinitionSchemaRejectsInvalidContracts(t *testing.T) {
 		{
 			name: "generated field required from caller",
 			mutate: func(t *testing.T, doc map[string]any) {
-				fieldAt(t, doc, 0)["required"] = true
+				fieldByName(t, doc, "id")["required"] = true
 			},
 		},
 		{
 			name: "generated UUIDv7 id not unique",
 			mutate: func(t *testing.T, doc map[string]any) {
-				fieldAt(t, doc, 0)["unique"] = false
+				fieldByName(t, doc, "id")["unique"] = false
 			},
 		},
 		{
 			name: "email not sensitive",
 			mutate: func(t *testing.T, doc map[string]any) {
-				fieldAt(t, doc, 1)["sensitive"] = false
+				fieldByName(t, doc, "email")["sensitive"] = false
 			},
 		},
 		{
@@ -93,7 +93,7 @@ func TestFunctionDefinitionSchemaRejectsInvalidContracts(t *testing.T) {
 		{
 			name: "required field with default",
 			mutate: func(t *testing.T, doc map[string]any) {
-				fieldAt(t, doc, 4)["required"] = true
+				fieldByName(t, doc, "status")["required"] = true
 			},
 		},
 	}
@@ -162,14 +162,34 @@ func readFile(t *testing.T, path string) []byte {
 	return data
 }
 
-func fieldAt(t *testing.T, doc map[string]any, index int) map[string]any {
+func fieldByName(t *testing.T, doc map[string]any, name string) map[string]any {
 	t.Helper()
 
 	fields, ok := doc["fields"].([]any)
-	if !ok || index < 0 || index >= len(fields) {
-		t.Fatalf("canonical example has invalid fields structure")
+	if !ok {
+		t.Fatal("canonical example has invalid fields structure")
 	}
-	return object(t, fields[index])
+
+	var match map[string]any
+	for _, value := range fields {
+		field := object(t, value)
+		fieldName, ok := field["name"].(string)
+		if !ok {
+			t.Fatal("canonical example field has invalid name structure")
+		}
+		if fieldName != name {
+			continue
+		}
+		if match != nil {
+			t.Fatalf("canonical example contains duplicate field name %q", name)
+		}
+		match = field
+	}
+
+	if match == nil {
+		t.Fatalf("canonical example does not contain field %q", name)
+	}
+	return match
 }
 
 func object(t *testing.T, value any) map[string]any {
