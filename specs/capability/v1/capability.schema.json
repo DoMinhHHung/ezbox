@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:beebox:spec:capability:v1",
+  "title": "BeeBox Capability Specification v1",
+  "description": "Language-neutral canonical documents for BeeBox capability identities and function capability requirements.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/capabilityDefinition"
+    },
+    {
+      "$ref": "#/$defs/functionRequirements"
+    }
+  ],
+  "$defs": {
+    "capabilityIdentity": {
+      "type": "string",
+      "enum": [
+        "beebox.store.identity",
+        "beebox.store.credential",
+        "beebox.store.verification",
+        "beebox.store.entity",
+        "beebox.email.sender",
+        "beebox.transaction"
+      ],
+      "description": "Stable language-neutral identity of a Capability Spec v1 semantic guarantee contract."
+    },
+    "functionKind": {
+      "type": "string",
+      "pattern": "^beebox\\.[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)+$",
+      "description": "Explicit BeeBox function kind whose maintained semantics require the listed capabilities."
+    },
+    "capabilityDefinition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "specVersion",
+        "id"
+      ],
+      "properties": {
+        "specVersion": {
+          "const": "beebox.capability/v1",
+          "description": "Version of the BeeBox Capability Specification used to interpret this capability identity."
+        },
+        "id": {
+          "$ref": "#/$defs/capabilityIdentity"
+        }
+      }
+    },
+    "functionRequirements": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "specVersion",
+        "functionKind",
+        "requires"
+      ],
+      "properties": {
+        "specVersion": {
+          "const": "beebox.capability/v1",
+          "description": "Version of the BeeBox Capability Specification used to interpret this requirement set."
+        },
+        "functionKind": {
+          "$ref": "#/$defs/functionKind"
+        },
+        "requires": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/capabilityIdentity"
+          },
+          "description": "Semantically unordered set of capabilities that are mandatory for correct execution of the function kind."
+        }
+      }
+    }
+  }
+}
