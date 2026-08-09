@@ -1,0 +1,36 @@
+{
+  "manifestVersion": "beebox.manifest/v1",
+  "functions": [
+    {
+      "specVersion": "beebox.capability/v1",
+      "functionDefinition": {
+        "specVersion": "beebox.function/v1",
+        "kind": "beebox.crud.entity",
+        "name": "article",
+        "fields": [
+          {
+            "name": "id",
+            "type": "id",
+            "required": false,
+            "generated": {
+              "strategy": "uuidv7"
+            },
+            "unique": true,
+            "sensitive": false
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "required": true,
+            "generated": false,
+            "unique": false,
+            "sensitive": false
+          }
+        ]
+      },
+      "requires": [
+        "beebox.store.entity"
+      ]
+    }
+  ]
+}
