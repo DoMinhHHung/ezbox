@@ -6,7 +6,7 @@ import {
   type FunctionKindID,
   type PasswordHashAlgorithm,
 } from "./canonical.js";
-import { field, type IntegerInput } from "./field.js";
+import type { IntegerInput } from "./field.js";
 import {
   FUNCTION_KIND,
   HASH_CHOICE,
@@ -131,7 +131,3 @@ export const verify = Object.freeze({
     return new EmailOTPDeclaration(options);
   },
 });
-
-// Keep this referenced in the facade so declaration generation retains the
-// intended public field namespace without introducing a second wrapper object.
-void field;
