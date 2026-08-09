@@ -19,6 +19,9 @@ import {
 export type IntegerInput = number | bigint;
 
 function validateFieldName(name: string): void {
+  if (typeof name !== "string") {
+    throw new Error("field name: expected a string");
+  }
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
     throw new Error(`field ${JSON.stringify(name)}: invalid canonical field name`);
   }
@@ -158,6 +161,9 @@ class TextFieldBuilder implements FieldDeclaration {
     if (this.state.required === true) {
       throw new Error(`field ${JSON.stringify(this.state.name)}: a required field cannot have a default`);
     }
+    if (typeof value !== "string") {
+      throw new Error(`field ${JSON.stringify(this.state.name)}: default must be a string`);
+    }
     return new TextFieldBuilder(this.type, {
       ...this.state,
       required: false,
@@ -215,6 +221,12 @@ class ScalarFieldBuilder<Type extends "boolean" | "timestamp", Default extends b
   default(value: Default): ScalarFieldBuilder<Type, Default> {
     if (this.state.required === true) {
       throw new Error(`field ${JSON.stringify(this.state.name)}: a required field cannot have a default`);
+    }
+    if (this.type === "boolean" && typeof value !== "boolean") {
+      throw new Error(`field ${JSON.stringify(this.state.name)}: default must be a boolean`);
+    }
+    if (this.type === "timestamp" && typeof value !== "string") {
+      throw new Error(`field ${JSON.stringify(this.state.name)}: default must be a string`);
     }
     return new ScalarFieldBuilder<Type, Default>(this.type, {
       ...this.state,
@@ -309,6 +321,9 @@ class CallerIDFieldBuilder implements FieldDeclaration {
     if (this.state.required === true) {
       throw new Error(`field ${JSON.stringify(this.state.name)}: a required field cannot have a default`);
     }
+    if (typeof value !== "string") {
+      throw new Error(`field ${JSON.stringify(this.state.name)}: default must be a string`);
+    }
     return new CallerIDFieldBuilder({
       ...this.state,
       required: false,
@@ -377,6 +392,9 @@ class IDFieldBuilder implements FieldDeclaration {
   }
 
   default(value: string): CallerIDFieldBuilder {
+    if (typeof value !== "string") {
+      throw new Error(`field ${JSON.stringify(this.name)}: default must be a string`);
+    }
     return new CallerIDFieldBuilder({
       ...initialState<string>(this.name, false),
       required: false,
@@ -494,6 +512,9 @@ class EnumFieldBuilder<Value extends string> implements FieldDeclaration {
   }
 
   default(value: Value): EnumFieldBuilder<Value> {
+    if (typeof value !== "string") {
+      throw new Error(`field ${JSON.stringify(this.name)}: enum default must be a string`);
+    }
     if (this.requiredness === true) {
       throw new Error(`field ${JSON.stringify(this.name)}: a required field cannot have a default`);
     }
@@ -574,7 +595,10 @@ export const field = Object.freeze({
     ...values: Values
   ): EnumFieldBuilder<Values[number]> {
     validateFieldName(name);
-    if (values.length === 0 || values.some((value) => value.length === 0)) {
+    if (
+      values.length === 0 ||
+      values.some((value) => typeof value !== "string" || value.length === 0)
+    ) {
       throw new Error(`field ${JSON.stringify(name)}: enum values must be non-empty strings`);
     }
     if (new Set(values).size !== values.length) {
