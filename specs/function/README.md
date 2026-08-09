@@ -282,11 +282,13 @@ The Function Spec does not define Redis keys, verification tables, provider conf
 
 ## Capability boundary
 
-Function Spec v1 deliberately does **not** define Capability Spec v1.
+Function Spec v1 does not embed capability requirements in the Canonical Function Definition schema.
 
-A function such as `beebox.auth.signup` may later require semantic capabilities such as `IdentityStore`, `CredentialStore`, `VerificationStore`, `EmailSender`, and `Transaction`.
+Capability Spec v1 defines stable semantic capability identities and canonical Function Capability Requirements at the Function-to-Capability planning boundary. A maintained function kind such as `beebox.auth.signup` deterministically maps to the capability requirement set defined for that function semantics.
 
-Those requirements belong at the Function-to-Capability planning boundary. v1 intentionally does not add a provisional capability-reference field before Capability Spec v1 exists.
+This keeps `beebox.function/v1` backward-compatible: existing Function Definitions do not gain a new `requires` field, and SDKs do not get to remove mandatory capability requirements. A future Canonical Manifest / IR may compose the Function Definition with its Capability Requirements.
+
+See `../capability/README.md` for the Capability Spec v1 contract. PostgreSQL/Redis mappings and provider selection remain outside both specs.
 
 ## Determinism across SDKs
 
