@@ -128,6 +128,10 @@ export const verify = Object.freeze({
     readonly maxAttempts: IntegerInput;
   }): VerificationDeclaration {
     validateVerificationField(options.field);
-    return new EmailOTPDeclaration(options);
+    return new EmailOTPDeclaration({
+      field: options.field,
+      ttl: options.ttl,
+      maxAttempts: options.maxAttempts,
+    });
   },
 });
