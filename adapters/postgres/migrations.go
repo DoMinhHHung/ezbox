@@ -23,6 +23,9 @@ func (a *Adapter) Migrate(ctx context.Context) error {
 	if a == nil || a.pool == nil {
 		return errors.New("postgres auth adapter is not initialized")
 	}
+	if err := ensureCommitTimestampTracking(ctx, a.pool); err != nil {
+		return err
+	}
 
 	paths, err := fs.Glob(migrationFiles, "migrations/*.sql")
 	if err != nil {
