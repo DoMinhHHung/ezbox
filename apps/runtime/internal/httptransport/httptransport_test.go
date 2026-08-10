@@ -377,7 +377,9 @@ func (s *captureEmailSender) Submit(_ context.Context, message auth.EmailMessage
 	return s.err
 }
 
-type outcomeVerificationStore struct{ outcome auth.VerificationAttemptOutcome }
+type outcomeVerificationStore struct {
+	outcome auth.VerificationAttemptOutcome
+}
 
 func (s *outcomeVerificationStore) ApplyVerificationAttempt(context.Context, auth.VerificationAttempt) (auth.VerificationAttemptResult, error) {
 	return auth.VerificationAttemptResult{Outcome: s.outcome}, nil
