@@ -120,6 +120,7 @@ jobs:
         run: |
           go test -race -shuffle=on -count=1 ./adapters/postgres -run '^TestPostgresIntegration'
           go test -race -shuffle=on -count=1 ./apps/runtime/internal/provider -run '^TestPostgresIntegration'
+          go test -race -shuffle=on -count=1 ./apps/runtime/internal/httptransport -run '^TestPostgresIntegration'
 
   node-sdk:
     name: Node SDK

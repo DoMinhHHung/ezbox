@@ -9,11 +9,13 @@ import (
 const (
 	ManifestPathEnv      = "BEEBOX_MANIFEST_PATH"
 	RuntimeConfigPathEnv = "BEEBOX_RUNTIME_CONFIG_PATH"
+	RuntimeHTTPAddrEnv   = "BEEBOX_RUNTIME_HTTP_ADDR"
 )
 
 type Config struct {
 	ManifestPath      string
 	RuntimeConfigPath string
+	HTTPAddr          string
 }
 
 func Load() (Config, error) {
@@ -25,5 +27,6 @@ func Load() (Config, error) {
 	return Config{
 		ManifestPath:      manifestPath,
 		RuntimeConfigPath: strings.TrimSpace(os.Getenv(RuntimeConfigPathEnv)),
+		HTTPAddr:          strings.TrimSpace(os.Getenv(RuntimeHTTPAddrEnv)),
 	}, nil
 }
