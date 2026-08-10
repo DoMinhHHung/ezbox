@@ -50,7 +50,7 @@ func TestSelectPostgresProviderAutoSelectsOnlyPostgres(t *testing.T) {
 	}
 }
 
-func TestRunMigrationConnectionFailureDoesNotLeakDSN(t *testing.T) {
+func TestRunMigrationMalformedDSNDoesNotLeakSecret(t *testing.T) {
 	const secret = "SECRET-POSTGRES-PASSWORD"
 	configPath := filepath.Join(t.TempDir(), "runtime.yaml")
 	if err := os.WriteFile(configPath, []byte(`
@@ -70,12 +70,29 @@ providers:
 	if code == 0 {
 		t.Fatal("migration unexpectedly succeeded with invalid PostgreSQL DSN")
 	}
-	combined := stdout.String() + stderr.String()
-	for _, forbidden := range []string{secret, badDSN} {
-		if strings.Contains(combined, forbidden) {
-			t.Fatalf("CLI error leaked sensitive DSN material %q: %s", forbidden, combined)
-		}
+	assertOutputOmitsSecrets(t, stdout.String()+stderr.String(), secret, badDSN)
+}
+
+func TestRunMigrationInvalidProviderConfigDoesNotLeakSecret(t *testing.T) {
+	const secret = "SECRET-POSTGRES-PASSWORD"
+	configPath := filepath.Join(t.TempDir(), "runtime.yaml")
+	if err := os.WriteFile(configPath, []byte(`
+configVersion: beebox.runtime/v1
+providers:
+  postgres-main:
+    kind: postgres
+    dsn: `+secret+`
+    dsnEnv: BEEBOX_CLI_SECRET_DSN
+`), 0o600); err != nil {
+		t.Fatalf("write invalid Runtime config: %v", err)
 	}
+
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{"migrate", "--runtime-config", configPath}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatal("migration unexpectedly accepted literal provider secret configuration")
+	}
+	assertOutputOmitsSecrets(t, stdout.String()+stderr.String(), secret)
 }
 
 func TestRunMigrateRequiresExplicitRuntimeConfigFlag(t *testing.T) {
@@ -83,5 +100,14 @@ func TestRunMigrateRequiresExplicitRuntimeConfigFlag(t *testing.T) {
 	code := Run(context.Background(), []string{"migrate"}, &stdout, &stderr)
 	if code == 0 || !strings.Contains(stderr.String(), "--runtime-config") {
 		t.Fatalf("missing runtime config exit/error = %d/%q", code, stderr.String())
+	}
+}
+
+func assertOutputOmitsSecrets(t *testing.T, output string, secrets ...string) {
+	t.Helper()
+	for _, secret := range secrets {
+		if strings.Contains(output, secret) {
+			t.Fatalf("CLI error leaked sensitive material %q: %s", secret, output)
+		}
 	}
 }
