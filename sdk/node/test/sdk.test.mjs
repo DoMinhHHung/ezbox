@@ -115,6 +115,95 @@ test("maintained factory values require exact runtime provenance", () => {
   );
 });
 
+test("field and verification declarations require exact runtime provenance", () => {
+  const sourceField = field.string("title").required();
+  const forgedField = {
+    ...sourceField,
+    toCanonical() {
+      return {
+        name: "title",
+        type: "boolean",
+        required: false,
+        generated: false,
+        unique: false,
+        sensitive: false,
+        default: "yes",
+      };
+    },
+  };
+  assert.throws(
+    () => beebox.function("forged-field", crud.entity(), forgedField),
+    /unsupported function option/,
+  );
+  const genuineFieldDeclaration = beebox.function("genuine-field", crud.entity(), sourceField);
+  assert.equal(genuineFieldDeclaration.functionDefinition.fields[0].type, "string");
+
+  const sourceVerification = verify.emailOtp({ field: "email", ttl: "10m", maxAttempts: 5 });
+  const forgedVerification = {
+    ...sourceVerification,
+    toCanonical() {
+      return {
+        method: "email_otp",
+        field: "email",
+        ttlSeconds: 0,
+        maxAttempts: 0,
+      };
+    },
+  };
+  assert.throws(
+    () =>
+      beebox.function(
+        "forged-verification",
+        auth.signUp(),
+        field.email("email").required(),
+        forgedVerification,
+      ),
+    /unsupported function option/,
+  );
+  const genuineVerificationDeclaration = beebox.function(
+    "genuine-verification",
+    auth.signUp(),
+    field.email("email").required(),
+    sourceVerification,
+  );
+  assert.equal(genuineVerificationDeclaration.functionDefinition.verification.ttlSeconds, 600);
+});
+
+test("Manifest serialization requires exact SDK provenance", () => {
+  const manifest = beebox.manifest([canonicalArticle()]);
+  assert.deepStrictEqual(
+    JSON.parse(beebox.serialize(manifest)),
+    readJSON("../../../specs/protocol/v1/examples/crud-entity-manifest.json"),
+  );
+
+  assert.throws(
+    () =>
+      beebox.serialize({
+        manifestVersion: "beebox.manifest/v999",
+        functions: [],
+      }),
+    /expected a Manifest created by beebox\.manifest\(\)/,
+  );
+
+  const forgedVersion = {
+    ...manifest,
+    manifestVersion: "beebox.manifest/v999",
+  };
+  assert.throws(
+    () => beebox.serialize(forgedVersion),
+    /expected a Manifest created by beebox\.manifest\(\)/,
+  );
+
+  const forgedFunctions = {
+    ...manifest,
+    functions: [],
+  };
+  assert.throws(
+    () => beebox.serialize(forgedFunctions),
+    /expected a Manifest created by beebox\.manifest\(\)/,
+  );
+});
+
 test("capability requirements are derived from concrete maintained semantics", () => {
   const withVerification = canonicalSignup();
   assert.deepStrictEqual(withVerification.requiredCapabilities, [
