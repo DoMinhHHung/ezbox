@@ -190,7 +190,7 @@ func ExecuteSignup(
 
 			identityRef, err := store.CreateIdentity(txCtx, cloneIdentity(prepared.identity))
 			if err != nil {
-				return fmt.Errorf("create identity: %w", err)
+				return sanitizeIdentityPersistenceError(err)
 			}
 			if err := txCtx.Err(); err != nil {
 				return err
@@ -198,7 +198,7 @@ func ExecuteSignup(
 
 			for _, credential := range prepared.credentials {
 				if err := store.StoreCredential(txCtx, identityRef, credential); err != nil {
-					return fmt.Errorf("persist credential for field %q: %w", credential.Field, err)
+					return sanitizeCredentialPersistenceError(credential.Field, err)
 				}
 				if err := txCtx.Err(); err != nil {
 					return err
@@ -213,7 +213,7 @@ func ExecuteSignup(
 				challenge := cloneVerificationChallenge(verification.challenge)
 				challenge.Identity = identityRef
 				if err := verificationStore.CreateVerificationChallenge(txCtx, challenge); err != nil {
-					return fmt.Errorf("persist verification challenge: %w", err)
+					return sanitizeVerificationChallengePersistenceError(err)
 				}
 				if err := txCtx.Err(); err != nil {
 					return err
@@ -222,7 +222,7 @@ func ExecuteSignup(
 			return nil
 		})
 		if err != nil {
-			return SignupResult{}, fmt.Errorf("function %q: signup transaction: %w", definition.Name, err)
+			return SignupResult{}, sanitizeSignupTransactionError(definition.Name, err)
 		}
 	} else {
 		if len(prepared.credentials) != 0 {
@@ -235,7 +235,7 @@ func ExecuteSignup(
 			return SignupResult{}, &DependencyError{Dependency: "identity store"}
 		}
 		if _, err := dependencies.Identities.CreateIdentity(ctx, cloneIdentity(prepared.identity)); err != nil {
-			return SignupResult{}, fmt.Errorf("function %q: create identity: %w", definition.Name, err)
+			return SignupResult{}, fmt.Errorf("function %q: %w", definition.Name, sanitizeIdentityPersistenceError(err))
 		}
 	}
 
