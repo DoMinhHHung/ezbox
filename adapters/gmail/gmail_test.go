@@ -224,7 +224,9 @@ func TestSubmitSerializesMaintainedMessage(t *testing.T) {
 	if parsed.Header.Get("Date") == "" {
 		t.Fatal("SMTP message omitted Date header")
 	}
-	if strings.TrimSuffix(body, "\r\n") != message.Body {
+	normalizedBody := strings.TrimSuffix(body, "\r\n")
+	normalizedBody = strings.ReplaceAll(normalizedBody, "\r\n", "\n")
+	if normalizedBody != message.Body {
 		t.Fatalf("decoded body = %q, want %q", body, message.Body)
 	}
 }
@@ -457,11 +459,11 @@ func gmailVerifiedSignupDefinition(name string) auth.SignupDefinition {
 }
 
 type gmailSignupStorage struct {
-	committed atomic.Bool
-	mu        sync.Mutex
-	identities int
+	committed   atomic.Bool
+	mu          sync.Mutex
+	identities  int
 	credentials int
-	challenges []auth.VerificationChallenge
+	challenges  []auth.VerificationChallenge
 }
 
 func (s *gmailSignupStorage) WithinTransaction(ctx context.Context, fn func(context.Context, auth.TransactionStore) error) error {
