@@ -31,7 +31,7 @@ deterministic in-memory execution plan
 definition-plane ready
 ```
 
-The first execution-plane slice now exists in-process for planned `beebox.auth.signup` functions **without verification**:
+The first execution-plane slices now exist in-process for planned `beebox.auth.signup` functions both without verification and with current `email_otp` challenge issuance:
 
 ```text
 validated Runtime plan
@@ -42,25 +42,32 @@ logical function dispatch
         v
 maintained functions/auth signup execution
         |
-        v
-provider-neutral semantic identity / credential transaction ports
+        +-- no verification
+        |     `-- identity / credential persistence
+        |
+        `-- email_otp issuance
+              `-- secure OTP + keyed verifier
+              `-- identity / credential / challenge transaction
+              `-- post-commit EmailSender submission
 ```
 
-The Runtime binary still only validates and plans the Manifest, reports success, and exits with status 0. There is no public function request server, HTTP/gRPC invocation protocol, provider resolver, or fake forever loop. Tests invoke the new execution boundary directly in-process.
+The Runtime binary still only validates and plans the Manifest, reports success, and exits with status 0. There is no public function request server, HTTP/gRPC invocation protocol, provider resolver, or fake forever loop. Tests invoke the execution boundary directly in-process.
 
-A valid planned signup containing `email_otp` verification remains accepted by the definition plane but is rejected explicitly by the execution layer as unsupported; verification is never silently dropped.
+`email_otp` execution is issuance-only. The Runtime can create the durable challenge state and submit the verification email through an injected semantic EmailSender boundary, but it does not yet verify/consume OTPs, count failed attempts, mark targets verified, resend, or expose a public verification endpoint.
 
 Startup failure exits non-zero before the Runtime is considered ready.
 
 ## Configuration
 
-The current Runtime requires one WHERE configuration value:
+The current Runtime binary requires one WHERE configuration value:
 
 ```text
 BEEBOX_MANIFEST_PATH=/path/to/beebox.manifest.json
 ```
 
-The Manifest remains canonical WHAT. Infrastructure configuration, credentials, provider hosts, database URLs, Redis configuration, and future runtime settings remain outside the Manifest.
+The Manifest remains canonical WHAT. Infrastructure configuration, credentials, provider hosts, database URLs, Redis configuration, email provider configuration, and future runtime settings remain outside the Manifest.
+
+The current in-process verified-signup execution tests inject verifier key material and semantic storage/email test doubles directly. No Gmail/SMTP/Resend/provider configuration or verifier-secret ENV/YAML surface is introduced by this slice.
 
 Example:
 
@@ -105,7 +112,7 @@ Current semantic checks include:
 - Runtime-understood ID and password-hash choices are supported explicitly;
 - declared capability requirements match the maintained planning semantics currently defined for the recognized function kinds.
 
-Unsupported values never fall back to another value. In particular, Runtime does not silently convert a missing/unsupported ID strategy to UUIDv7 or a missing/unsupported password hash to Argon2id.
+Unsupported values never fall back to another value. In particular, Runtime does not silently convert a missing/unsupported ID strategy to UUIDv7, a missing/unsupported password hash to Argon2id, or an unsupported verification method to `email_otp`/no verification.
 
 ## Execution plan
 
@@ -123,25 +130,41 @@ For each function it retains:
 
 For deterministic internal iteration, the plan sorts functions by logical name, fields by field name, required capabilities by capability identity, and enum values lexically. Those normalizations do not add semantic ordering to the canonical contract; they only remove incidental input ordering from Runtime behavior.
 
-The in-process execution compiler consumes this already validated plan. It does not add another function-to-capability derivation engine; transaction participation is taken from the planned `beebox.transaction` requirement.
+The in-process execution compiler consumes this already validated plan. It does not add another function-to-capability derivation engine; transaction participation is taken from the planned `beebox.transaction` requirement. Current `email_otp` compilation preserves exact canonical `ttlSeconds` and `maxAttempts` values.
 
 ## Maintained `auth.signup` execution core
 
-The current maintained function slice supports valid `beebox.auth.signup` definitions without verification. It enforces required/optional input, explicit defaults, generated-field caller exclusion, unknown-field rejection, basic semantic runtime types, enum membership, and declared `minLength`/`maxLength` before persistence.
+The maintained function slice supports valid `beebox.auth.signup` definitions with no verification and current `email_otp` issuance. It enforces required/optional input, explicit defaults, generated-field caller exclusion, unknown-field rejection, basic semantic runtime types, enum membership, and declared `minLength`/`maxLength` before persistence.
 
 BeeBox executes the currently declared ID strategies (`uuidv7`, `uuidv4`, `ulid`) and password-hash families (`argon2id`, `bcrypt`, `scrypt`) exactly, with no fallback. Password hashing is maintained function behavior: identity persistence never receives plaintext passwords, and credential persistence receives only derived credential material.
 
-Password-based signup enrolls identity creation plus credential persistence in one semantic transaction boundary. Passwordless signup does not invent a Credential Store or Transaction requirement and uses only identity persistence.
+No-verification password signup enrolls identity creation plus credential persistence in one semantic transaction boundary. No-verification passwordless signup does not invent a Credential Store or Transaction requirement and uses only identity persistence.
 
-The semantic storage interfaces under `functions/auth` are initial implementation ports, not a stable public provider SDK. No SQL, PostgreSQL, Redis, provider selection, or infrastructure configuration is encoded in them.
+For `email_otp`, maintained execution uses a six-digit decimal OTP generated from `crypto/rand`, a cryptographically random opaque challenge ID, and HMAC-SHA-256 verifier material keyed by injected Runtime secret material. Plaintext OTP is transient only for email construction: it is not stored in the verification challenge, returned in execution output, or included in normal errors/logging.
+
+Verified signup always uses the semantic transaction required by the canonical plan:
+
+```text
+Identity
++ Credential(s), when present
++ Verification Challenge
+→ COMMIT
+→ EmailSender.Submit
+```
+
+Passwordless verified signup therefore still commits Identity + Verification Challenge atomically and does not invent a credential. EmailSender is outside the transaction. A post-commit dispatch failure returns a distinct internal error and does not claim that committed signup/challenge state rolled back.
+
+The semantic storage and EmailSender interfaces under `functions/auth` are initial implementation ports, not a stable public provider SDK. No SQL, PostgreSQL, Redis, SMTP, Gmail, provider selection, or infrastructure configuration is encoded in them.
 
 ## Not implemented yet
 
 The Runtime does **not** yet implement:
 
 - public request dispatch or an HTTP/gRPC invocation API;
-- email OTP execution, Verification Store writes, or Email Sender calls;
-- PostgreSQL, Redis, or other real provider adapters;
+- OTP verification/consumption, attempt accounting, expiry enforcement execution, replay handling, or durable verified-state completion;
+- resend/retry/outbox/idempotency frameworks;
+- Gmail SMTP, generic SMTP, Resend, SendGrid, or other real EmailSender adapters;
+- PostgreSQL, Redis, or other real storage/provider adapters;
 - provider selection/resolution;
 - CRUD business execution;
 - signin, password reset, sessions, or JWT behavior;

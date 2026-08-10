@@ -20,7 +20,14 @@ type Executor struct {
 // Result is Runtime-internal execution output. No public network response
 // contract is implied by this type.
 type Result struct {
-	Identity map[string]any
+	Identity     map[string]any
+	Verification *VerificationResult
+}
+
+// VerificationResult contains only opaque internal correlation for a verified
+// signup issuance. It does not expose OTP or verifier material.
+type VerificationResult struct {
+	ChallengeID string
 }
 
 // UnsupportedFunctionError reports a planned function whose maintained
@@ -63,24 +70,21 @@ func (e *Executor) Execute(ctx context.Context, name string, input map[string]an
 		if err != nil {
 			return Result{}, err
 		}
-		result, err := authfunction.ExecuteSignup(ctx, definition, e.auth, input)
-		if err != nil {
-			return Result{}, err
+		authResult, err := authfunction.ExecuteSignup(ctx, definition, e.auth, input)
+		result := Result{Identity: authResult.Identity}
+		if authResult.Verification != nil {
+			result.Verification = &VerificationResult{ChallengeID: authResult.Verification.ChallengeID}
 		}
-		return Result{Identity: result.Identity}, nil
+		if err != nil {
+			return result, err
+		}
+		return result, nil
 	default:
 		return Result{}, &UnsupportedFunctionError{Name: planned.Name, Kind: planned.Kind}
 	}
 }
 
 func compileSignup(planned plan.Function) (authfunction.SignupDefinition, error) {
-	if planned.Verification != nil {
-		return authfunction.SignupDefinition{}, &authfunction.UnsupportedExecutionError{
-			Function: planned.Name,
-			Feature:  fmt.Sprintf("verification method %q", planned.Verification.Method),
-		}
-	}
-
 	definition := authfunction.SignupDefinition{
 		Name:          planned.Name,
 		Fields:        make([]authfunction.FieldDefinition, 0, len(planned.Fields)),
@@ -93,7 +97,37 @@ func compileSignup(planned plan.Function) (authfunction.SignupDefinition, error)
 		}
 		definition.Fields = append(definition.Fields, converted)
 	}
+	if planned.Verification != nil {
+		verification, err := compileVerification(planned.Name, *planned.Verification)
+		if err != nil {
+			return authfunction.SignupDefinition{}, err
+		}
+		definition.Verification = verification
+	}
 	return definition, nil
+}
+
+func compileVerification(functionName string, verification manifest.Verification) (*authfunction.VerificationDefinition, error) {
+	if verification.Method != "email_otp" {
+		return nil, &authfunction.UnsupportedExecutionError{
+			Function: functionName,
+			Feature:  fmt.Sprintf("verification method %q", verification.Method),
+		}
+	}
+	ttlSeconds, err := canonicalInteger(verification.TTLSeconds)
+	if err != nil {
+		return nil, fmt.Errorf("function %q: verification ttlSeconds: %w", functionName, err)
+	}
+	maxAttempts, err := canonicalInteger(verification.MaxAttempts)
+	if err != nil {
+		return nil, fmt.Errorf("function %q: verification maxAttempts: %w", functionName, err)
+	}
+	return &authfunction.VerificationDefinition{
+		Method:      verification.Method,
+		Field:       verification.Field,
+		TTLSeconds:  ttlSeconds,
+		MaxAttempts: maxAttempts,
+	}, nil
 }
 
 func compileField(functionName string, field manifest.Field) (authfunction.FieldDefinition, error) {

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/DoMinhHHung/beebox/apps/runtime/internal/manifest"
@@ -56,12 +55,15 @@ func TestCanonicalManifestToMaintainedSignupExecution(t *testing.T) {
 	if _, ok := result.Identity["password"]; ok {
 		t.Fatal("execution result exposed plaintext password")
 	}
+	if result.Verification != nil {
+		t.Fatal("signup without verification invented challenge correlation")
+	}
 	if capabilities.credentials[0].Algorithm != "argon2id" {
 		t.Fatalf("planned hash algorithm = %q, want argon2id", capabilities.credentials[0].Algorithm)
 	}
 }
 
-func TestVerifiedSignupRemainsDefinitionValidButExecutionUnsupported(t *testing.T) {
+func TestCanonicalVerifiedSignupExecutesEmailOTPIssuance(t *testing.T) {
 	data, err := os.ReadFile(protocolFixture("auth-signup-manifest.json"))
 	if err != nil {
 		t.Fatalf("read verified signup Manifest: %v", err)
@@ -73,18 +75,52 @@ func TestVerifiedSignupRemainsDefinitionValidButExecutionUnsupported(t *testing.
 	}
 	runtimePlan := plan.Build(canonical)
 
-	capabilities := &recordingCapabilities{}
-	executor := New(runtimePlan, authfunction.Dependencies{Identities: capabilities, Transactions: capabilities})
-	_, err = executor.Execute(context.Background(), "signup", map[string]any{
+	capabilities := &verificationExecutionCapabilities{}
+	executor := New(runtimePlan, authfunction.Dependencies{
+		Transactions:    capabilities,
+		Emails:          capabilities,
+		VerificationKey: runtimeVerificationKey,
+	})
+	result, err := executor.Execute(context.Background(), "signup", map[string]any{
 		"email":    "verified@example.com",
 		"password": "verified-password-strong",
 	})
-	var unsupported *authfunction.UnsupportedExecutionError
-	if !errors.As(err, &unsupported) || !strings.Contains(unsupported.Feature, "email_otp") {
-		t.Fatalf("verified signup execution error = %v", err)
+	if err != nil {
+		t.Fatalf("execute verified signup issuance: %v", err)
 	}
-	if len(capabilities.identities) != 0 || len(capabilities.credentials) != 0 || capabilities.transactionCalls != 0 {
-		t.Fatal("unsupported verification semantics must not execute as unverified signup")
+	if capabilities.transactionCalls != 1 || capabilities.commits != 1 {
+		t.Fatalf("verified transaction calls/commits = %d/%d, want 1/1", capabilities.transactionCalls, capabilities.commits)
+	}
+	if len(capabilities.identities) != 1 || len(capabilities.credentials) != 1 || len(capabilities.challenges) != 1 {
+		t.Fatalf(
+			"verified committed identity/credential/challenge counts = %d/%d/%d, want 1/1/1",
+			len(capabilities.identities),
+			len(capabilities.credentials),
+			len(capabilities.challenges),
+		)
+	}
+	if len(capabilities.messages) != 1 || capabilities.emailBeforeCommit {
+		t.Fatal("verified email submission did not occur strictly after storage commit")
+	}
+
+	challenge := capabilities.challenges[0]
+	if challenge.Function != "signup" || challenge.Identity != "runtime-identity-subject" {
+		t.Fatalf("verified challenge function/subject = %q/%q", challenge.Function, challenge.Identity)
+	}
+	if challenge.TargetField != "email" || challenge.TargetValue != "verified@example.com" {
+		t.Fatalf("verified challenge target = %q/%q", challenge.TargetField, challenge.TargetValue)
+	}
+	if challenge.TTLSeconds == nil || challenge.TTLSeconds.String() != "600" {
+		t.Fatalf("canonical ttlSeconds = %v, want 600", challenge.TTLSeconds)
+	}
+	if challenge.MaxAttempts == nil || challenge.MaxAttempts.String() != "5" {
+		t.Fatalf("canonical maxAttempts = %v, want 5", challenge.MaxAttempts)
+	}
+	if result.Verification == nil || result.Verification.ChallengeID != challenge.ChallengeID {
+		t.Fatal("verified Runtime result lost opaque challenge correlation")
+	}
+	if capabilities.identities[0].Fields["status"] != "pending_verification" {
+		t.Fatal("issuance mutated developer-defined status field")
 	}
 }
 

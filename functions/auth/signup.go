@@ -13,6 +13,7 @@ import (
 type SignupDefinition struct {
 	Name          string
 	Fields        []FieldDefinition
+	Verification  *VerificationDefinition
 	AtomicStorage bool
 }
 
@@ -40,7 +41,7 @@ type Identity struct {
 }
 
 // IdentityRef is an opaque identity-store reference used to bind credentials
-// to the identity created in the same semantic transaction.
+// and verification state to the identity created in the same semantic transaction.
 type IdentityRef string
 
 // Credential contains only derived credential material. Plaintext passwords
@@ -57,8 +58,10 @@ type IdentityStore interface {
 	CreateIdentity(context.Context, Identity) (IdentityRef, error)
 }
 
-// TransactionStore is the atomic storage scope used by password-based signup.
-// Identity creation and credential persistence participate in one transaction.
+// TransactionStore is the atomic storage scope used by maintained signup.
+// Verification-capable signup additionally requires the transaction store to
+// satisfy VerificationChallengeStore. These are initial execution boundaries,
+// not frozen public adapter contracts.
 type TransactionStore interface {
 	IdentityStore
 	StoreCredential(context.Context, IdentityRef, Credential) error
@@ -73,15 +76,18 @@ type TransactionManager interface {
 // Dependencies are semantic execution dependencies supplied by Runtime wiring.
 // They are not provider selection or a stable provider SDK.
 type Dependencies struct {
-	Identities   IdentityStore
-	Transactions TransactionManager
+	Identities      IdentityStore
+	Transactions    TransactionManager
+	Emails          EmailSender
+	VerificationKey []byte
 }
 
 // SignupResult is an internal execution result. It deliberately excludes
-// plaintext passwords and credential material and is not a public invocation
-// response contract.
+// plaintext passwords, credential material, OTPs, and verifier material and is
+// not a public invocation response contract.
 type SignupResult struct {
-	Identity map[string]any
+	Identity     map[string]any
+	Verification *VerificationResult
 }
 
 // InputError reports invalid caller input without including the rejected value.
@@ -142,6 +148,9 @@ func ExecuteSignup(
 	if err := ctx.Err(); err != nil {
 		return SignupResult{}, err
 	}
+	if err := validateVerificationExecution(definition, dependencies); err != nil {
+		return SignupResult{}, err
+	}
 
 	prepared, err := prepareSignup(ctx, definition, input)
 	if err != nil {
@@ -149,6 +158,22 @@ func ExecuteSignup(
 	}
 	if err := ctx.Err(); err != nil {
 		return SignupResult{}, err
+	}
+
+	var verification *preparedVerification
+	if definition.Verification != nil {
+		preparedOTP, err := prepareEmailOTP(
+			definition,
+			prepared.identity,
+			append([]byte(nil), dependencies.VerificationKey...),
+		)
+		if err != nil {
+			return SignupResult{}, err
+		}
+		verification = &preparedOTP
+		if err := ctx.Err(); err != nil {
+			return SignupResult{}, err
+		}
 	}
 
 	if definition.AtomicStorage {
@@ -165,7 +190,7 @@ func ExecuteSignup(
 
 			identityRef, err := store.CreateIdentity(txCtx, cloneIdentity(prepared.identity))
 			if err != nil {
-				return fmt.Errorf("create identity: %w", err)
+				return sanitizeIdentityPersistenceError(err)
 			}
 			if err := txCtx.Err(); err != nil {
 				return err
@@ -173,7 +198,22 @@ func ExecuteSignup(
 
 			for _, credential := range prepared.credentials {
 				if err := store.StoreCredential(txCtx, identityRef, credential); err != nil {
-					return fmt.Errorf("persist credential for field %q: %w", credential.Field, err)
+					return sanitizeCredentialPersistenceError(credential.Field, err)
+				}
+				if err := txCtx.Err(); err != nil {
+					return err
+				}
+			}
+
+			if verification != nil {
+				verificationStore, ok := store.(VerificationChallengeStore)
+				if !ok {
+					return &DependencyError{Dependency: "transactional verification challenge store"}
+				}
+				challenge := cloneVerificationChallenge(verification.challenge)
+				challenge.Identity = identityRef
+				if err := verificationStore.CreateVerificationChallenge(txCtx, challenge); err != nil {
+					return sanitizeVerificationChallengePersistenceError(err)
 				}
 				if err := txCtx.Err(); err != nil {
 					return err
@@ -182,21 +222,42 @@ func ExecuteSignup(
 			return nil
 		})
 		if err != nil {
-			return SignupResult{}, fmt.Errorf("function %q: signup transaction: %w", definition.Name, err)
+			return SignupResult{}, sanitizeSignupTransactionError(definition.Name, err)
 		}
 	} else {
 		if len(prepared.credentials) != 0 {
 			return SignupResult{}, fmt.Errorf("function %q: internal execution plan requires credential persistence without an atomic transaction", definition.Name)
 		}
+		if verification != nil {
+			return SignupResult{}, fmt.Errorf("function %q: internal execution plan requires verification persistence without an atomic transaction", definition.Name)
+		}
 		if dependencies.Identities == nil {
 			return SignupResult{}, &DependencyError{Dependency: "identity store"}
 		}
 		if _, err := dependencies.Identities.CreateIdentity(ctx, cloneIdentity(prepared.identity)); err != nil {
-			return SignupResult{}, fmt.Errorf("function %q: create identity: %w", definition.Name, err)
+			return SignupResult{}, fmt.Errorf("function %q: %w", definition.Name, sanitizeIdentityPersistenceError(err))
 		}
 	}
 
-	return SignupResult{Identity: cloneValues(prepared.identity.Fields)}, nil
+	result := SignupResult{Identity: cloneValues(prepared.identity.Fields)}
+	if verification == nil {
+		return result, nil
+	}
+
+	result.Verification = &VerificationResult{ChallengeID: verification.challenge.ChallengeID}
+	if err := ctx.Err(); err != nil {
+		return result, &PostCommitVerificationDispatchError{
+			Function:    definition.Name,
+			ChallengeID: verification.challenge.ChallengeID,
+		}
+	}
+	if err := dependencies.Emails.Submit(ctx, verification.message); err != nil {
+		return result, &PostCommitVerificationDispatchError{
+			Function:    definition.Name,
+			ChallengeID: verification.challenge.ChallengeID,
+		}
+	}
+	return result, nil
 }
 
 type preparedSignup struct {
