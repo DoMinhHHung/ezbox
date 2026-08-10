@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math/big"
+	"os"
 	"strings"
 	"testing"
 
@@ -84,7 +86,7 @@ func passwordlessVerifiedManifest(t *testing.T) []byte {
 
 func readVerifiedManifestObject(t *testing.T) map[string]any {
 	t.Helper()
-	data, err := osReadFile(protocolFixture("auth-signup-manifest.json"))
+	data, err := os.ReadFile(protocolFixture("auth-signup-manifest.json"))
 	if err != nil {
 		t.Fatalf("read canonical verified signup Manifest: %v", err)
 	}
@@ -112,19 +114,13 @@ func readVerifiedManifestObject(t *testing.T) map[string]any {
 	return doc
 }
 
-// osReadFile exists only to keep the verified test helper easy to override in
-// compiler diagnostics without changing production code.
-var osReadFile = func(path string) ([]byte, error) {
-	return os.ReadFile(path)
-}
-
 type verificationExecutionCapabilities struct {
-	identities       []authfunction.Identity
-	credentials      []authfunction.Credential
-	challenges       []authfunction.VerificationChallenge
-	messages         []authfunction.EmailMessage
-	transactionCalls int
-	commits          int
+	identities        []authfunction.Identity
+	credentials       []authfunction.Credential
+	challenges        []authfunction.VerificationChallenge
+	messages          []authfunction.EmailMessage
+	transactionCalls  int
+	commits           int
 	emailBeforeCommit bool
 }
 
