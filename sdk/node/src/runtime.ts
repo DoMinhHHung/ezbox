@@ -234,7 +234,8 @@ class RuntimeClientImpl implements RuntimeClient {
     options: RuntimeCallOptions,
     expectedResult: ExpectedResult,
   ): Promise<ValidatedResponse> {
-    if (options.signal?.aborted === true) {
+    const signal = options.signal;
+    if (isAborted(signal)) {
       throw new BeeBoxTransportError({
         kind: "aborted",
         runtimeOrigin: this.#runtimeOrigin,
@@ -252,10 +253,10 @@ class RuntimeClientImpl implements RuntimeClient {
           "Content-Type": "application/json",
         },
         body,
-        signal: options.signal,
+        ...(signal === undefined ? {} : { signal }),
       });
     } catch {
-      const aborted = options.signal?.aborted === true;
+      const aborted = isAborted(signal);
       throw new BeeBoxTransportError({
         kind: aborted ? "aborted" : "network",
         runtimeOrigin: this.#runtimeOrigin,
@@ -512,6 +513,10 @@ function isInvocationErrorCode(value: string): value is InvocationErrorCode {
 
 function isValidationReason(value: string): value is InvocationValidationReason {
   return (VALIDATION_REASONS as readonly string[]).includes(value);
+}
+
+function isAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
