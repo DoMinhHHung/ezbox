@@ -246,7 +246,7 @@ func constructProvider(ctx context.Context, providerID string, providerConfig co
 		if err != nil {
 			return instance{}, fmt.Errorf("provider %q: postgres construction failed", providerID)
 		}
-		adapter, err := postgres.New(pool)
+		adapter, err := postgres.NewWithDomain(pool, providerID)
 		if err != nil {
 			pool.Close()
 			return instance{}, fmt.Errorf("provider %q: postgres construction failed", providerID)
