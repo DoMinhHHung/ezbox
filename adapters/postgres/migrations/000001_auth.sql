@@ -6,6 +6,7 @@ CREATE TABLE beebox_auth_identities (
 
 CREATE TABLE beebox_auth_identity_unique_values (
     identity_ref uuid NOT NULL REFERENCES beebox_auth_identities(identity_ref) ON DELETE CASCADE,
+    scope_key text NOT NULL,
     field_name text NOT NULL,
     value_type text NOT NULL CHECK (value_type IN ('string', 'boolean', 'integer')),
     value_text text NOT NULL,
@@ -14,7 +15,7 @@ CREATE TABLE beebox_auth_identity_unique_values (
 );
 
 CREATE INDEX beebox_auth_identity_unique_lock_idx
-    ON beebox_auth_identity_unique_values(lock_key_high, lock_key_low);
+    ON beebox_auth_identity_unique_values(scope_key, lock_key_high, lock_key_low);
 
 CREATE INDEX beebox_auth_identity_unique_identity_idx
     ON beebox_auth_identity_unique_values(identity_ref);
@@ -34,7 +35,8 @@ CREATE TABLE beebox_auth_verification_challenges (
     target_field text NOT NULL,
     target_value text NOT NULL,
     verifier bytea NOT NULL CHECK (octet_length(verifier) > 0),
-    created_at timestamptz NOT NULL,
+    durable_created_at timestamptz,
+    enrollment_xid xid8 NOT NULL,
     ttl_seconds text NOT NULL CHECK (ttl_seconds ~ '^[1-9][0-9]*$'),
     max_attempts text NOT NULL CHECK (max_attempts ~ '^[1-9][0-9]*$'),
     failed_attempts text NOT NULL CHECK (failed_attempts ~ '^[0-9]+$'),
