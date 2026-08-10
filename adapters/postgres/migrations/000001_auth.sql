@@ -6,6 +6,7 @@ CREATE TABLE beebox_auth_identities (
 
 CREATE TABLE beebox_auth_identity_unique_values (
     identity_ref uuid NOT NULL REFERENCES beebox_auth_identities(identity_ref) ON DELETE CASCADE,
+    scope_key text NOT NULL,
     field_name text NOT NULL,
     value_type text NOT NULL CHECK (value_type IN ('string', 'boolean', 'integer')),
     value_text text NOT NULL,
@@ -14,7 +15,7 @@ CREATE TABLE beebox_auth_identity_unique_values (
 );
 
 CREATE INDEX beebox_auth_identity_unique_lock_idx
-    ON beebox_auth_identity_unique_values(lock_key_high, lock_key_low);
+    ON beebox_auth_identity_unique_values(scope_key, lock_key_high, lock_key_low);
 
 CREATE INDEX beebox_auth_identity_unique_identity_idx
     ON beebox_auth_identity_unique_values(identity_ref);
