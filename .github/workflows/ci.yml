@@ -85,6 +85,40 @@ jobs:
             exit 1
           fi
 
+  postgres-integration:
+    name: PostgreSQL Integration
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: beebox_test
+          POSTGRES_PASSWORD: beebox_test
+          POSTGRES_DB: beebox_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U beebox_test -d beebox_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      BEEBOX_POSTGRES_TEST_DSN: postgres://beebox_test:beebox_test@127.0.0.1:5432/beebox_test?sslmode=disable
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.5"
+          cache: true
+
+      - name: Run PostgreSQL integration tests
+        run: go test -race -shuffle=on -count=1 ./adapters/postgres -run '^TestPostgresIntegration'
+
   node-sdk:
     name: Node SDK
     runs-on: ubuntu-latest
@@ -182,6 +216,7 @@ jobs:
     needs:
       - quality
       - test
+      - postgres-integration
       - node-sdk
       - build
     runs-on: ubuntu-latest
@@ -190,11 +225,13 @@ jobs:
         env:
           QUALITY_RESULT: ${{ needs.quality.result }}
           TEST_RESULT: ${{ needs.test.result }}
+          POSTGRES_INTEGRATION_RESULT: ${{ needs.postgres-integration.result }}
           NODE_SDK_RESULT: ${{ needs.node-sdk.result }}
           BUILD_RESULT: ${{ needs.build.result }}
         run: |
           if [ "$QUALITY_RESULT" != "success" ] || \
              [ "$TEST_RESULT" != "success" ] || \
+             [ "$POSTGRES_INTEGRATION_RESULT" != "success" ] || \
              [ "$NODE_SDK_RESULT" != "success" ] || \
              [ "$BUILD_RESULT" != "success" ]; then
             echo "One or more required CI jobs failed."
