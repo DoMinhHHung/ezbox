@@ -13,9 +13,9 @@ import (
 )
 
 const (
-	emailOTPDigits                 = 6
+	emailOTPDigits               = 6
 	verificationChallengeIDBytes = 32
-	verificationKeyMinBytes       = 32
+	verificationKeyMinBytes      = 32
 )
 
 var emailOTPUpperBound = big.NewInt(1_000_000)
