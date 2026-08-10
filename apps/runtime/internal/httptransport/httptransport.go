@@ -17,12 +17,12 @@ import (
 const MaxInvocationBodyBytes int64 = 1 << 20
 
 const (
-	ReadHeaderTimeout   = 5 * time.Second
-	ReadTimeout         = 30 * time.Second
+	ReadHeaderTimeout    = 5 * time.Second
+	ReadTimeout          = 30 * time.Second
 	ResponseWriteTimeout = 30 * time.Second
-	IdleTimeout         = 2 * time.Minute
-	ShutdownTimeout     = 30 * time.Second
-	MaxHeaderBytes      = 1 << 20
+	IdleTimeout          = 2 * time.Minute
+	ShutdownTimeout      = 30 * time.Second
+	MaxHeaderBytes       = 1 << 20
 )
 
 type Transport struct {
