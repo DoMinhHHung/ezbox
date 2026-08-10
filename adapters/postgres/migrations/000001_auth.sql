@@ -34,7 +34,7 @@ CREATE TABLE beebox_auth_verification_challenges (
     target_field text NOT NULL,
     target_value text NOT NULL,
     verifier bytea NOT NULL CHECK (octet_length(verifier) > 0),
-    durable_created_at timestamptz,
+    created_at timestamptz,
     enrollment_xid xid8 NOT NULL,
     ttl_seconds text NOT NULL CHECK (ttl_seconds ~ '^[1-9][0-9]*$'),
     max_attempts text NOT NULL CHECK (max_attempts ~ '^[1-9][0-9]*$'),
