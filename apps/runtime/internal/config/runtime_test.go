@@ -63,6 +63,27 @@ providers:
 			want: "field appPaswordEnv not found",
 		},
 		{
+			name: "provider cannot claim capabilities",
+			yaml: `configVersion: beebox.runtime/v1
+providers:
+  postgres-main:
+    kind: postgres
+    dsnEnv: BEEBOX_POSTGRES_DSN
+    capabilities:
+      - beebox.store.entity
+`,
+			want: "field capabilities not found",
+		},
+		{
+			name: "postgres missing dsnEnv",
+			yaml: `configVersion: beebox.runtime/v1
+providers:
+  postgres-main:
+    kind: postgres
+`,
+			want: "environment variable reference",
+		},
+		{
 			name: "malformed YAML",
 			yaml: "configVersion: [\n",
 			want: "decode Runtime YAML",
