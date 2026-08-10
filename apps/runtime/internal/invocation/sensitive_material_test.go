@@ -93,7 +93,7 @@ func TestInvocationBridgeDoesNotSerializeActualVerificationVerifier(t *testing.T
 }
 
 const (
-	credentialHashProviderSentinel    = "SECRET-CREDENTIAL-HASH-PROVIDER"
+	credentialHashProviderSentinel   = "SECRET-CREDENTIAL-HASH-PROVIDER"
 	verifierMaterialProviderSentinel = "SECRET-VERIFIER-MATERIAL-PROVIDER"
 )
 
