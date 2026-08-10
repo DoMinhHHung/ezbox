@@ -8,6 +8,15 @@ function readJSON(relativePath) {
   return JSON.parse(readFileSync(new URL(relativePath, import.meta.url), "utf8"));
 }
 
+function assertDeepFrozenOwnGraph(value) {
+  assert.equal(Object.isFrozen(value), true);
+  for (const child of Object.values(value)) {
+    if (child !== null && typeof child === "object") {
+      assertDeepFrozenOwnGraph(child);
+    }
+  }
+}
+
 function canonicalSignup() {
   return beebox.function(
     "signup",
@@ -167,6 +176,102 @@ test("field and verification declarations require exact runtime provenance", () 
     sourceVerification,
   );
   assert.equal(genuineVerificationDeclaration.functionDefinition.verification.ttlSeconds, 600);
+});
+
+test("genuine field declarations keep immutable runtime semantics", () => {
+  const declarations = [
+    field.string("text").required().minLength(2),
+    field.boolean("enabled").optional(),
+    field.integer("count").optional(),
+    field.id("callerId").optional(),
+    field.id("generatedId").uuidv7(),
+    field.id("unresolvedId"),
+    field.password("password").required().hash(hash.argon2id()),
+    field.enum("state", "draft", "published").optional(),
+  ];
+
+  for (const declaration of declarations) {
+    assertDeepFrozenOwnGraph(declaration);
+    assert.equal(Object.isFrozen(Object.getPrototypeOf(declaration)), true);
+  }
+
+  const title = field.string("title").required();
+  const forgedCanonical = () => ({
+    name: "title",
+    type: "boolean",
+    required: false,
+    generated: false,
+    unique: false,
+    sensitive: false,
+    default: "yes",
+  });
+
+  assert.throws(() => {
+    title.toCanonical = forgedCanonical;
+  }, TypeError);
+  assert.throws(() => {
+    Object.getPrototypeOf(title).toCanonical = forgedCanonical;
+  }, TypeError);
+
+  const ownedState = Object.values(title).find(
+    (value) => value !== null && typeof value === "object",
+  );
+  assert.ok(ownedState);
+  assert.throws(
+    () => Object.defineProperty(ownedState, "tampered", { value: true }),
+    TypeError,
+  );
+
+  const declaration = beebox.function("immutable-field", crud.entity(), title);
+  assert.deepStrictEqual(declaration.functionDefinition.fields[0], {
+    name: "title",
+    type: "string",
+    required: true,
+    generated: false,
+    unique: false,
+    sensitive: false,
+  });
+});
+
+test("genuine verification declarations keep immutable runtime semantics", () => {
+  const verification = verify.emailOtp({ field: "email", ttl: "10m", maxAttempts: 5 });
+  assertDeepFrozenOwnGraph(verification);
+  assert.equal(Object.isFrozen(Object.getPrototypeOf(verification)), true);
+
+  const forgedCanonical = () => ({
+    method: "email_otp",
+    field: "email",
+    ttlSeconds: 0,
+    maxAttempts: 0,
+  });
+  assert.throws(() => {
+    verification.toCanonical = forgedCanonical;
+  }, TypeError);
+  assert.throws(() => {
+    Object.getPrototypeOf(verification).toCanonical = forgedCanonical;
+  }, TypeError);
+
+  const ownedOptions = Object.values(verification).find(
+    (value) => value !== null && typeof value === "object",
+  );
+  assert.ok(ownedOptions);
+  assert.throws(
+    () => Object.defineProperty(ownedOptions, "tampered", { value: true }),
+    TypeError,
+  );
+
+  const declaration = beebox.function(
+    "immutable-verification",
+    auth.signUp(),
+    field.email("email").required(),
+    verification,
+  );
+  assert.deepStrictEqual(declaration.functionDefinition.verification, {
+    method: "email_otp",
+    field: "email",
+    ttlSeconds: 600,
+    maxAttempts: 5,
+  });
 });
 
 test("Manifest serialization requires exact SDK provenance", () => {
