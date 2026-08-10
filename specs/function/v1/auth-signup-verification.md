@@ -42,9 +42,11 @@ For `email_otp`:
 
 ## Challenge lifetime
 
-`ttlSeconds` defines the lifetime of the created challenge. The lifetime begins when the challenge is durably created as part of the signup storage phase.
+`ttlSeconds` defines the lifetime of the created challenge. The lifetime begins when VerificationStore creates/enrolls the verification challenge state inside the maintained signup storage transaction.
 
-After the lifetime has elapsed, verification must fail explicitly as expired. SDK duration syntax must normalize exactly to positive whole seconds and must not round. Provider-specific expiry mechanisms, clock storage formats, Redis TTL commands, SQL expressions, or key layouts are not Function Spec semantics.
+The storage transaction determines whether that enrolled state becomes durable: rollback means the challenge never exists durably. COMMIT does not reset or restart the TTL. A verified signup must not successfully commit a challenge whose TTL has already elapsed; if an enrolled challenge is expired before commit, the signup storage transaction fails and rolls back its enrolled Identity, Credential, and Verification Challenge state. Email submission remains strictly after successful storage commit and therefore does not run for that rollback path.
+
+The challenge creation/enrollment origin must be durably represented as part of challenge state when the transaction commits. After the lifetime has elapsed, verification must fail explicitly as expired. SDK duration syntax must normalize exactly to positive whole seconds and must not round. Provider clocks, timestamp column types, SQL time functions, Redis TTL commands, key layouts, and other provider mechanisms are not Function Spec semantics.
 
 ## Attempt semantics and concurrency
 
@@ -124,6 +126,6 @@ For `beebox.auth.signup + email_otp`, maintained planning requires Verification 
 
 ## Versioning decision
 
-This is a pre-release/pre-alpha clarification of existing `beebox.function/v1` semantics. It preserves the canonical document shape, keeps `verification` optional, keeps `email_otp` as the only accepted method, and does not invalidate previously valid definitions. No released Runtime/SDK compatibility boundary exists that would be protected by creating `beebox.function/v2` solely for this clarification.
+This is a pre-release/pre-alpha clarification of existing `beebox.function/v1` semantics. It preserves the canonical document shape, keeps `verification` optional, keeps `email_otp` as the only accepted method, and does not invalidate previously valid definitions. The enrollment-time TTL origin and pre-commit expiry rule correct an underspecified lifecycle before a released compatibility boundary exists; no public DSL or canonical JSON shape changes.
 
-After a released consumer claims support for a Function Spec version, incompatible semantic reinterpretation requires an explicit version decision.
+No released Runtime/SDK compatibility boundary exists that would be protected by creating `beebox.function/v2` solely for this clarification. After a released consumer claims support for a Function Spec version, incompatible semantic reinterpretation requires an explicit version decision.
