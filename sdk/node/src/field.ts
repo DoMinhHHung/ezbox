@@ -11,6 +11,7 @@ import {
 import {
   FIELD_DECLARATION,
   isHashChoice,
+  registerFieldDeclaration,
   type BuildContext,
   type FieldDeclaration,
   type HashChoice,
@@ -111,7 +112,7 @@ interface TextState extends CommonState<string> {
 }
 
 class TextFieldBuilder implements FieldDeclaration {
-  readonly [FIELD_DECLARATION] = true as const;
+  readonly [FIELD_DECLARATION] = registerFieldDeclaration(this);
 
   constructor(
     private readonly type: "email" | "phone" | "string",
@@ -192,7 +193,7 @@ class TextFieldBuilder implements FieldDeclaration {
 class ScalarFieldBuilder<Type extends "boolean" | "timestamp", Default extends boolean | string>
   implements FieldDeclaration
 {
-  readonly [FIELD_DECLARATION] = true as const;
+  readonly [FIELD_DECLARATION] = registerFieldDeclaration(this);
 
   constructor(
     private readonly type: Type,
@@ -253,7 +254,7 @@ class ScalarFieldBuilder<Type extends "boolean" | "timestamp", Default extends b
 interface IntegerState extends CommonState<bigint> {}
 
 class IntegerFieldBuilder implements FieldDeclaration {
-  readonly [FIELD_DECLARATION] = true as const;
+  readonly [FIELD_DECLARATION] = registerFieldDeclaration(this);
 
   constructor(private readonly state: IntegerState) {}
 
@@ -305,7 +306,7 @@ class IntegerFieldBuilder implements FieldDeclaration {
 }
 
 class CallerIDFieldBuilder implements FieldDeclaration {
-  readonly [FIELD_DECLARATION] = true as const;
+  readonly [FIELD_DECLARATION] = registerFieldDeclaration(this);
 
   constructor(private readonly state: CommonState<string>) {}
 
@@ -347,7 +348,7 @@ class CallerIDFieldBuilder implements FieldDeclaration {
 }
 
 class GeneratedIDFieldBuilder implements FieldDeclaration {
-  readonly [FIELD_DECLARATION] = true as const;
+  readonly [FIELD_DECLARATION] = registerFieldDeclaration(this);
 
   constructor(
     private readonly name: string,
@@ -367,7 +368,7 @@ class GeneratedIDFieldBuilder implements FieldDeclaration {
 }
 
 class IDFieldBuilder implements FieldDeclaration {
-  readonly [FIELD_DECLARATION] = true as const;
+  readonly [FIELD_DECLARATION] = registerFieldDeclaration(this);
 
   constructor(private readonly name: string) {}
 
@@ -420,7 +421,7 @@ interface PasswordState {
 }
 
 class PasswordFieldBuilder implements FieldDeclaration {
-  readonly [FIELD_DECLARATION] = true as const;
+  readonly [FIELD_DECLARATION] = registerFieldDeclaration(this);
 
   constructor(private readonly state: PasswordState) {}
 
@@ -481,7 +482,7 @@ class PasswordFieldBuilder implements FieldDeclaration {
 }
 
 class EnumFieldBuilder<Value extends string> implements FieldDeclaration {
-  readonly [FIELD_DECLARATION] = true as const;
+  readonly [FIELD_DECLARATION] = registerFieldDeclaration(this);
 
   constructor(
     private readonly name: string,
