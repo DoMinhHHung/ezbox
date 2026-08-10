@@ -11,6 +11,8 @@ import {
   FUNCTION_KIND,
   HASH_CHOICE,
   VERIFICATION_DECLARATION,
+  registerFunctionKindDeclaration,
+  registerHashChoice,
   type BuildContext,
   type FunctionKindDeclaration,
   type HashChoice,
@@ -73,6 +75,9 @@ function validateVerificationField(name: string): void {
 }
 
 function parseDurationSeconds(value: string, functionName: string): bigint {
+  if (typeof value !== "string") {
+    throw new Error(`function ${JSON.stringify(functionName)}: verification.ttl must be a string duration`);
+  }
   const match = /^([0-9]+)(s|m|h)$/.exec(value);
   if (match === null) {
     throw new Error(
@@ -93,11 +98,13 @@ function parseDurationSeconds(value: string, functionName: string): bigint {
 }
 
 function makeKind<K extends FunctionKindID>(kind: K): FunctionKindDeclaration<K> {
-  return deepFreeze({ [FUNCTION_KIND]: true as const, kind }) as FunctionKindDeclaration<K>;
+  const declaration = deepFreeze({ [FUNCTION_KIND]: true as const, kind }) as FunctionKindDeclaration<K>;
+  return registerFunctionKindDeclaration(declaration);
 }
 
 function makeHash(algorithm: PasswordHashAlgorithm): HashChoice {
-  return deepFreeze({ [HASH_CHOICE]: true as const, algorithm }) as HashChoice;
+  const choice = deepFreeze({ [HASH_CHOICE]: true as const, algorithm }) as HashChoice;
+  return registerHashChoice(choice);
 }
 
 export const auth = Object.freeze({
