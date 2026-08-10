@@ -2,7 +2,7 @@
 
 [English](#english) · [Tiếng Việt](#tiếng-việt)
 
-> Status: pre-alpha foundation. The TypeScript declaration/serialization SDK under `sdk/node` is the first implemented language SDK surface. The Go Runtime contains in-process maintained `beebox.auth.signup` execution including email OTP issuance and consumption. The repository now also contains the first PostgreSQL auth storage adapter vertical slice; Runtime provider resolution/wiring, public invocation transport, email providers, Redis, and the other language SDKs remain future work.
+> Status: pre-alpha foundation. `sdk/node` provides the first language-native Typed DSL/Manifest serialization surface and the first Runtime HTTP client. The Go Runtime executes maintained `beebox.auth.signup` including email OTP issuance/consumption, resolves PostgreSQL and Gmail SMTP providers, serves `beebox.invocation/v1` over `POST /invocations`, and now has an explicit self-hosted PostgreSQL migration CLI workflow. Redis, additional maintained functions/providers, additional language SDKs, Runtime authentication/idempotency, and production hardening remain future work.
 
 ---
 
@@ -165,7 +165,7 @@ var signup = beebox.function(
 );
 ```
 
-Java, Go, Python, TypeScript và các SDK sau này có thể có syntax khác nhau theo từng language, nhưng phải biểu diễn cùng BeeBox semantics. Hiện `sdk/node` là language SDK đầu tiên có declaration/serialization foundation; phần Java ở trên vẫn chỉ là ví dụ syntax tương lai.
+Java, Go, Python, TypeScript và các SDK sau này có thể có syntax khác nhau theo từng language, nhưng phải biểu diễn cùng BeeBox semantics. Hiện `sdk/node` là language SDK đầu tiên có declaration/serialization foundation và Runtime HTTP client; phần Java ở trên vẫn chỉ là ví dụ syntax tương lai.
 
 ```text
 Language-native Typed DSL
