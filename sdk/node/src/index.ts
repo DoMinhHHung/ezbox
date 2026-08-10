@@ -8,6 +8,24 @@ export {
   type Duration,
   type IntegerInput,
 } from "./dsl.js";
+export {
+  BeeBoxInvocationError,
+  BeeBoxTransportError,
+  type EmailOtpVerificationInput,
+  type InvocationErrorCode,
+  type InvocationInput,
+  type InvocationValidationIssue,
+  type InvocationValidationReason,
+  type InvocationValue,
+  type PublicIdentityValue,
+  type RuntimeCallOptions,
+  type RuntimeClient,
+  type RuntimeConfig,
+  type RuntimeTransportErrorKind,
+  type SignupInvocationResult,
+  type VerificationCorrelation,
+  type VerificationInvocationResult,
+} from "./runtime.js";
 export type {
   CanonicalField,
   CanonicalFunctionDefinition,
