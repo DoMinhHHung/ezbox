@@ -125,6 +125,22 @@ jobs:
   node-sdk:
     name: Node SDK
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: beebox_node
+          POSTGRES_PASSWORD: beebox_node
+          POSTGRES_DB: beebox_node
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U beebox_node -d beebox_node"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      BEEBOX_POSTGRES_DSN: postgres://beebox_node:beebox_node@127.0.0.1:5432/beebox_node?sslmode=disable
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -178,6 +194,83 @@ jobs:
         run: |
           BEEBOX_MANIFEST_PATH="$RUNNER_TEMP/beebox-sdk/generated.manifest.json" \
             go run ./apps/runtime/cmd/runtime
+
+      - name: Node Runtime client reaches Go HTTP Runtime and PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/beebox-node-runtime-client"
+          mkdir -p "$work"
+
+          node sdk/node/test/cross-runtime-client.mjs emit "$work/manifest.json"
+          cat > "$work/runtime.yaml" <<'YAML'
+          configVersion: beebox.runtime/v1
+          providers:
+            postgres-main:
+              kind: postgres
+              dsnEnv: BEEBOX_POSTGRES_DSN
+          YAML
+
+          cat > "$work/migrate.go" <<'GO'
+          package main
+
+          import (
+            "context"
+            "os"
+
+            "github.com/DoMinhHHung/beebox/adapters/postgres"
+            "github.com/jackc/pgx/v5/pgxpool"
+          )
+
+          func main() {
+            ctx := context.Background()
+            pool, err := pgxpool.New(ctx, os.Getenv("BEEBOX_POSTGRES_DSN"))
+            if err != nil {
+              panic("construct test PostgreSQL pool")
+            }
+            defer pool.Close()
+            adapter, err := postgres.NewWithDomain(pool, "postgres-main")
+            if err != nil {
+              panic("construct test PostgreSQL adapter")
+            }
+            if err := adapter.Migrate(ctx); err != nil {
+              panic("apply explicit test PostgreSQL migrations")
+            }
+          }
+          GO
+          go run "$work/migrate.go"
+
+          go build -o "$work/runtime" ./apps/runtime/cmd/runtime
+          BEEBOX_MANIFEST_PATH="$work/manifest.json" \
+          BEEBOX_RUNTIME_CONFIG_PATH="$work/runtime.yaml" \
+          BEEBOX_RUNTIME_HTTP_ADDR=127.0.0.1:18080 \
+            "$work/runtime" >"$work/runtime.log" 2>&1 &
+          runtime_pid=$!
+          cleanup() {
+            kill -TERM "$runtime_pid" 2>/dev/null || true
+            wait "$runtime_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          ready=0
+          for _ in $(seq 1 50); do
+            if node -e 'fetch(process.argv[1]).then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))' \
+              http://127.0.0.1:18080/health/ready; then
+              ready=1
+              break
+            fi
+            sleep 0.2
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "Go Runtime did not become ready"
+            cat "$work/runtime.log"
+            exit 1
+          fi
+
+          node sdk/node/test/cross-runtime-client.mjs invoke http://127.0.0.1:18080
+          kill -TERM "$runtime_pid"
+          wait "$runtime_pid"
+          trap - EXIT
 
   build:
     name: Build / ${{ matrix.name }}
