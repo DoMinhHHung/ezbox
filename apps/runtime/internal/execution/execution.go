@@ -30,6 +30,12 @@ type VerificationResult struct {
 	ChallengeID string
 }
 
+// VerificationConsumptionResult is Runtime-internal successful OTP consumption
+// correlation. It deliberately does not define a public invocation response.
+type VerificationConsumptionResult struct {
+	ChallengeID string
+}
+
 // UnsupportedFunctionError reports a planned function whose maintained
 // execution path is not implemented by this Runtime slice.
 type UnsupportedFunctionError struct {
@@ -82,6 +88,49 @@ func (e *Executor) Execute(ctx context.Context, name string, input map[string]an
 	default:
 		return Result{}, &UnsupportedFunctionError{Name: planned.Name, Kind: planned.Kind}
 	}
+}
+
+// VerifyEmailOTP consumes one previously issued challenge for a planned
+// auth.signup function. This is an in-process execution boundary only; no HTTP,
+// gRPC, or SDK invocation contract is implied.
+func (e *Executor) VerifyEmailOTP(
+	ctx context.Context,
+	name string,
+	challengeID string,
+	candidateOTP string,
+) (VerificationConsumptionResult, error) {
+	if e == nil {
+		return VerificationConsumptionResult{}, fmt.Errorf("Runtime executor is not initialized")
+	}
+	if err := ctx.Err(); err != nil {
+		return VerificationConsumptionResult{}, err
+	}
+
+	planned, ok := e.functions[name]
+	if !ok {
+		return VerificationConsumptionResult{}, fmt.Errorf("planned function %q was not found", name)
+	}
+	if planned.Kind != "beebox.auth.signup" {
+		return VerificationConsumptionResult{}, &UnsupportedFunctionError{Name: planned.Name, Kind: planned.Kind}
+	}
+
+	definition, err := compileSignup(planned)
+	if err != nil {
+		return VerificationConsumptionResult{}, err
+	}
+	if definition.Verification == nil || definition.Verification.Method != "email_otp" {
+		return VerificationConsumptionResult{}, &authfunction.UnsupportedExecutionError{
+			Function: definition.Name,
+			Feature:  "email_otp verification is not declared",
+		}
+	}
+
+	authResult, err := authfunction.VerifyEmailOTP(ctx, definition.Name, challengeID, candidateOTP, e.auth)
+	result := VerificationConsumptionResult{ChallengeID: authResult.ChallengeID}
+	if err != nil {
+		return result, err
+	}
+	return result, nil
 }
 
 func compileSignup(planned plan.Function) (authfunction.SignupDefinition, error) {

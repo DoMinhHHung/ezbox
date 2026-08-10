@@ -32,6 +32,12 @@ func (*verificationChallengePersistenceError) Error() string {
 	return "verification challenge persistence failed"
 }
 
+type verificationConsumptionPersistenceError struct{}
+
+func (*verificationConsumptionPersistenceError) Error() string {
+	return "verification challenge consumption failed"
+}
+
 func sanitizeIdentityPersistenceError(err error) error {
 	if err == nil {
 		return nil
@@ -73,6 +79,19 @@ func sanitizeVerificationChallengePersistenceError(err error) error {
 		return context.DeadlineExceeded
 	}
 	return &verificationChallengePersistenceError{}
+}
+
+func sanitizeVerificationConsumptionError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
+	return &verificationConsumptionPersistenceError{}
 }
 
 func sanitizeSignupTransactionError(function string, err error) error {
