@@ -17,6 +17,11 @@ import {
   type FunctionKindDeclaration,
   type VerificationDeclaration,
 } from "./dsl.js";
+import {
+  createRuntimeClient,
+  type RuntimeClient,
+  type RuntimeConfig,
+} from "./runtime.js";
 
 const FUNCTION_DECLARATION = Symbol("beebox.function-declaration");
 const functionDeclarations = new WeakSet<object>();
@@ -184,9 +189,14 @@ function buildManifest(functions: readonly FunctionDeclaration[]): CanonicalMani
   return manifest;
 }
 
+function defineRuntime(config: RuntimeConfig): RuntimeClient {
+  return createRuntimeClient(config, isFunctionDeclaration);
+}
+
 export const beebox = Object.freeze({
   function: defineFunction,
   manifest: buildManifest,
+  runtime: defineRuntime,
   serialize(manifest: CanonicalManifest, space?: number): string {
     if (typeof manifest !== "object" || manifest === null || !manifests.has(manifest)) {
       throw new Error("serialize Manifest: expected a Manifest created by beebox.manifest()");
