@@ -37,14 +37,15 @@ func TestPostgresIntegrationRuntimeProviderResolutionExecutesMaintainedSignup(t 
 	if err != nil {
 		t.Fatalf("open integration PostgreSQL admin pool: %v", err)
 	}
-	defer adminPool.Close()
 	if err := adminPool.Ping(ctx); err != nil {
+		adminPool.Close()
 		t.Fatalf("ping integration PostgreSQL: %v", err)
 	}
 
 	schema := "beebox_runtime_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	identifier := pgx.Identifier{schema}.Sanitize()
 	if _, err := adminPool.Exec(ctx, `CREATE SCHEMA `+identifier); err != nil {
+		adminPool.Close()
 		t.Fatalf("create isolated Runtime schema: %v", err)
 	}
 	t.Cleanup(func() {
@@ -53,6 +54,7 @@ func TestPostgresIntegrationRuntimeProviderResolutionExecutesMaintainedSignup(t 
 		if _, err := adminPool.Exec(cleanupCtx, `DROP SCHEMA `+identifier+` CASCADE`); err != nil {
 			t.Errorf("drop isolated Runtime schema: %v", err)
 		}
+		adminPool.Close()
 	})
 
 	isolatedDSN := withSearchPath(t, dsn, schema)
