@@ -312,16 +312,16 @@ func basicSignupFunction(name string, fields []manifest.Field) plan.Function {
 func verifiedSignupFunction(name string) plan.Function {
 	verification := &manifest.Verification{Method: "email_otp", Field: "email", TTLSeconds: manifest.CanonicalInteger("600"), MaxAttempts: manifest.CanonicalInteger("5")}
 	return plan.Function{
-		Name:                name,
-		Kind:                "beebox.auth.signup",
-		FunctionSpecVersion: manifest.FunctionVersionV1,
+		Name:                 name,
+		Kind:                 "beebox.auth.signup",
+		FunctionSpecVersion:  manifest.FunctionVersionV1,
 		Fields: []manifest.Field{
 			generatedIDField(),
 			{Name: "email", Type: "email", Required: true, Unique: true, Sensitive: true},
 			{Name: "password", Type: "password", Required: true, Sensitive: true, Security: &manifest.Security{Hash: manifest.Hash{Algorithm: "argon2id"}}},
 			{Name: "status", Type: "enum", Default: "pending_verification", Enum: &manifest.EnumDefinition{Values: []string{"pending_verification", "active"}}},
 		},
-		Verification: verification,
+		Verification:         verification,
 		RequiredCapabilities: []string{"beebox.store.identity", "beebox.store.credential", "beebox.store.verification", "beebox.email.sender", "beebox.transaction"},
 	}
 }
@@ -358,7 +358,9 @@ func (s *memoryStore) CreateIdentity(_ context.Context, identity auth.Identity) 
 	return auth.IdentityRef(fmt.Sprintf("identity-%d", len(s.identities))), nil
 }
 
-func (s *memoryStore) StoreCredential(context.Context, auth.IdentityRef, auth.Credential) error { return nil }
+func (s *memoryStore) StoreCredential(context.Context, auth.IdentityRef, auth.Credential) error {
+	return nil
+}
 func (s *memoryStore) CreateVerificationChallenge(_ context.Context, challenge auth.VerificationChallenge) error {
 	s.challenges[challenge.ChallengeID] = challenge
 	return nil
