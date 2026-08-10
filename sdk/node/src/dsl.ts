@@ -13,6 +13,7 @@ import {
   VERIFICATION_DECLARATION,
   registerFunctionKindDeclaration,
   registerHashChoice,
+  registerVerificationDeclaration,
   type BuildContext,
   type FunctionKindDeclaration,
   type HashChoice,
@@ -37,7 +38,7 @@ export type {
 export type Duration = `${bigint}${"s" | "m" | "h"}`;
 
 class EmailOTPDeclaration implements VerificationDeclaration {
-  readonly [VERIFICATION_DECLARATION] = true as const;
+  readonly [VERIFICATION_DECLARATION] = registerVerificationDeclaration(this);
 
   constructor(
     private readonly options: {
