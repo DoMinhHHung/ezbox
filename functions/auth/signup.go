@@ -196,9 +196,6 @@ func ExecuteSignup(
 		}
 	}
 
-	if err := ctx.Err(); err != nil {
-		return SignupResult{}, err
-	}
 	return SignupResult{Identity: cloneValues(prepared.identity.Fields)}, nil
 }
 
