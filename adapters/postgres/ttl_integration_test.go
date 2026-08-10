@@ -2,14 +2,72 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 
 	auth "github.com/DoMinhHHung/beebox/functions/auth"
 )
 
-func TestPostgresIntegrationVerificationTTLStartsAtDurableCommit(t *testing.T) {
+func TestPostgresIntegrationVerificationEnrollmentOriginPersists(t *testing.T) {
+	h := newPostgresIntegrationHarness(t)
+	sender := &postgresIntegrationEmailSender{pool: h.pool}
+	result, err := auth.ExecuteSignup(
+		context.Background(),
+		postgresSignupDefinition("signup", false, true, big.NewInt(600), big.NewInt(5)),
+		auth.Dependencies{
+			Transactions:    h.adapter,
+			Emails:          sender,
+			VerificationKey: postgresIntegrationVerificationKey,
+		},
+		map[string]any{"email": "enrollment-origin@example.com"},
+	)
+	if err != nil {
+		t.Fatalf("verified signup with enrollment origin: %v", err)
+	}
+	if result.Verification == nil || !sender.storageVisibleBeforeSubmit {
+		t.Fatal("verified signup did not commit challenge before email")
+	}
+
+	var createdAt time.Time
+	if err := h.pool.QueryRow(context.Background(), `
+		SELECT created_at
+		FROM beebox_auth_verification_challenges
+		WHERE challenge_id = $1`, result.Verification.ChallengeID).Scan(&createdAt); err != nil {
+		t.Fatalf("read permanent challenge enrollment origin: %v", err)
+	}
+	if createdAt.IsZero() {
+		t.Fatal("challenge created_at was not durably persisted")
+	}
+
+	var enrollmentXIDColumns int
+	if err := h.pool.QueryRow(context.Background(), `
+		SELECT count(*)
+		FROM information_schema.columns
+		WHERE table_schema = current_schema()
+		  AND table_name = 'beebox_auth_verification_challenges'
+		  AND column_name = 'enrollment_xid'`).Scan(&enrollmentXIDColumns); err != nil {
+		t.Fatalf("inspect verification challenge schema: %v", err)
+	}
+	if enrollmentXIDColumns != 0 {
+		t.Fatal("verification challenge still depends on enrollment_xid")
+	}
+
+	otp := sender.singleOTP(t)
+	if _, err := auth.VerifyEmailOTP(
+		context.Background(),
+		"signup",
+		result.Verification.ChallengeID,
+		otp,
+		auth.Dependencies{Verifications: h.adapter, VerificationKey: postgresIntegrationVerificationKey},
+	); err != nil {
+		t.Fatalf("fresh OTP should remain valid after normal signup commit: %v", err)
+	}
+}
+
+func TestPostgresIntegrationExpiredEnrollmentRollsBackBeforeCommit(t *testing.T) {
 	h := newPostgresIntegrationHarness(t)
 	if _, err := h.pool.Exec(context.Background(), `
 		CREATE FUNCTION beebox_test_delay_challenge_insert() RETURNS trigger
@@ -27,69 +85,42 @@ func TestPostgresIntegrationVerificationTTLStartsAtDurableCommit(t *testing.T) {
 
 	sender := &postgresIntegrationEmailSender{pool: h.pool}
 	started := time.Now()
-	result, err := auth.ExecuteSignup(
+	_, err := auth.ExecuteSignup(
 		context.Background(),
-		postgresSignupDefinition("signup", false, true, big.NewInt(5), big.NewInt(5)),
+		postgresSignupDefinition("signup", true, true, big.NewInt(5), big.NewInt(5)),
 		auth.Dependencies{
 			Transactions:    h.adapter,
 			Emails:          sender,
 			VerificationKey: postgresIntegrationVerificationKey,
 		},
-		map[string]any{"email": "durable-ttl@example.com"},
+		map[string]any{
+			"email":    "expired-before-commit@example.com",
+			"password": "correct-horse-battery-staple",
+		},
 	)
-	if err != nil {
-		t.Fatalf("verified signup across delayed PostgreSQL commit boundary: %v", err)
-	}
 	if time.Since(started) < 6*time.Second {
-		t.Fatal("PostgreSQL delay trigger did not create a meaningful pre-commit delay")
+		t.Fatal("PostgreSQL delay trigger did not create a meaningful enrollment-to-commit delay")
 	}
-	if result.Verification == nil || !sender.storageVisibleBeforeSubmit {
-		t.Fatal("delayed verified signup did not commit challenge before email")
+	var expired *auth.VerificationEnrollmentExpiredError
+	if !errors.As(err, &expired) {
+		t.Fatalf("delayed verified signup error = %T %v", err, err)
 	}
-
-	var (
-		createdAtIsNull bool
-		xactStatus      string
-		commitKnown     bool
-	)
-	if err := h.pool.QueryRow(context.Background(), `
-		SELECT
-			created_at IS NULL,
-			pg_xact_status(enrollment_xid),
-			pg_xact_commit_timestamp(enrollment_xid::xid) IS NOT NULL
-		FROM beebox_auth_verification_challenges
-		WHERE challenge_id = $1`, result.Verification.ChallengeID).Scan(
-		&createdAtIsNull,
-		&xactStatus,
-		&commitKnown,
-	); err != nil {
-		t.Fatalf("inspect durable PostgreSQL challenge origin: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "verification challenge expired before signup commit") {
+		t.Fatalf("safe pre-commit expiry error = %v", err)
 	}
-	if !createdAtIsNull || xactStatus != "committed" || !commitKnown {
-		t.Fatalf("durable origin state = created-at-null:%v status:%q commit-known:%v", createdAtIsNull, xactStatus, commitKnown)
+	for _, forbidden := range []string{
+		"expired-before-commit@example.com",
+		"correct-horse-battery-staple",
+		"beebox_auth_verification_challenges",
+		"pg_sleep",
+		"postgres://",
+	} {
+		if strings.Contains(err.Error(), forbidden) {
+			t.Fatalf("pre-commit expiry error leaked sensitive/provider detail %q: %v", forbidden, err)
+		}
 	}
-
-	otp := sender.singleOTP(t)
-	verified, err := auth.VerifyEmailOTP(
-		context.Background(),
-		"signup",
-		result.Verification.ChallengeID,
-		otp,
-		auth.Dependencies{Verifications: h.adapter, VerificationKey: postgresIntegrationVerificationKey},
-	)
-	if err != nil || verified.ChallengeID != result.Verification.ChallengeID {
-		t.Fatalf("correct OTP immediately after delayed durable commit = result:%#v err:%v", verified, err)
+	if sender.messageCount() != 0 {
+		t.Fatal("expired pre-commit challenge submitted verification email")
 	}
-
-	var cachedOrigin, committedOrigin time.Time
-	if err := h.pool.QueryRow(context.Background(), `
-		SELECT created_at, pg_xact_commit_timestamp(enrollment_xid::xid)
-		FROM beebox_auth_verification_challenges
-		WHERE challenge_id = $1`, result.Verification.ChallengeID).Scan(&cachedOrigin, &committedOrigin); err != nil {
-		t.Fatalf("read materialized durable challenge origin: %v", err)
-	}
-	if !cachedOrigin.Equal(committedOrigin) {
-		t.Fatalf("cached durable origin %s != PostgreSQL commit origin %s", cachedOrigin, committedOrigin)
-	}
-	assertChallengeState(t, h, result.Verification.ChallengeID, "0", true, 1)
+	assertPostgresCounts(t, h, 0, 0, 0, 0)
 }
