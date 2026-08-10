@@ -1,0 +1,168 @@
+package execution
+
+import (
+	"context"
+	"fmt"
+	"math/big"
+
+	"github.com/DoMinhHHung/beebox/apps/runtime/internal/manifest"
+	"github.com/DoMinhHHung/beebox/apps/runtime/internal/plan"
+	authfunction "github.com/DoMinhHHung/beebox/functions/auth"
+)
+
+// Executor is the smallest in-process execution boundary over the validated
+// Runtime plan. It intentionally does not define a public invocation protocol.
+type Executor struct {
+	functions map[string]plan.Function
+	auth      authfunction.Dependencies
+}
+
+// Result is Runtime-internal execution output. No public network response
+// contract is implied by this type.
+type Result struct {
+	Identity map[string]any
+}
+
+// UnsupportedFunctionError reports a planned function whose maintained
+// execution path is not implemented by this Runtime slice.
+type UnsupportedFunctionError struct {
+	Name string
+	Kind string
+}
+
+func (e *UnsupportedFunctionError) Error() string {
+	return fmt.Sprintf("function %q (%s): maintained execution is not implemented", e.Name, e.Kind)
+}
+
+func New(runtimePlan plan.Plan, authDependencies authfunction.Dependencies) *Executor {
+	functions := make(map[string]plan.Function, len(runtimePlan.Functions))
+	for _, function := range runtimePlan.Functions {
+		functions[function.Name] = function
+	}
+	return &Executor{functions: functions, auth: authDependencies}
+}
+
+// Execute invokes one planned function by its canonical logical identity using
+// internal in-process caller input.
+func (e *Executor) Execute(ctx context.Context, name string, input map[string]any) (Result, error) {
+	if e == nil {
+		return Result{}, fmt.Errorf("Runtime executor is not initialized")
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+
+	planned, ok := e.functions[name]
+	if !ok {
+		return Result{}, fmt.Errorf("planned function %q was not found", name)
+	}
+
+	switch planned.Kind {
+	case "beebox.auth.signup":
+		definition, err := compileSignup(planned)
+		if err != nil {
+			return Result{}, err
+		}
+		result, err := authfunction.ExecuteSignup(ctx, definition, e.auth, input)
+		if err != nil {
+			return Result{}, err
+		}
+		return Result{Identity: result.Identity}, nil
+	default:
+		return Result{}, &UnsupportedFunctionError{Name: planned.Name, Kind: planned.Kind}
+	}
+}
+
+func compileSignup(planned plan.Function) (authfunction.SignupDefinition, error) {
+	if planned.Verification != nil {
+		return authfunction.SignupDefinition{}, &authfunction.UnsupportedExecutionError{
+			Function: planned.Name,
+			Feature:  fmt.Sprintf("verification method %q", planned.Verification.Method),
+		}
+	}
+
+	definition := authfunction.SignupDefinition{
+		Name:          planned.Name,
+		Fields:        make([]authfunction.FieldDefinition, 0, len(planned.Fields)),
+		AtomicStorage: hasCapability(planned.RequiredCapabilities, "beebox.transaction"),
+	}
+	for _, field := range planned.Fields {
+		converted, err := compileField(planned.Name, field)
+		if err != nil {
+			return authfunction.SignupDefinition{}, err
+		}
+		definition.Fields = append(definition.Fields, converted)
+	}
+	return definition, nil
+}
+
+func compileField(functionName string, field manifest.Field) (authfunction.FieldDefinition, error) {
+	compiled := authfunction.FieldDefinition{
+		Name:        field.Name,
+		Type:        field.Type,
+		Required:    field.Required,
+		Unique:      field.Unique,
+		GeneratedBy: field.Generated.Strategy,
+	}
+
+	if field.Default != nil {
+		compiled.HasDefault = true
+		value, err := executionValue(field.Default)
+		if err != nil {
+			return authfunction.FieldDefinition{}, fmt.Errorf("function %q: field %q default: %w", functionName, field.Name, err)
+		}
+		compiled.Default = value
+	}
+	if field.Enum != nil {
+		compiled.EnumValues = append([]string(nil), field.Enum.Values...)
+	}
+	if field.Validation != nil {
+		if field.Validation.MinLength != nil {
+			value, err := canonicalInteger(*field.Validation.MinLength)
+			if err != nil {
+				return authfunction.FieldDefinition{}, fmt.Errorf("function %q: field %q minLength: %w", functionName, field.Name, err)
+			}
+			compiled.MinLength = value
+		}
+		if field.Validation.MaxLength != nil {
+			value, err := canonicalInteger(*field.Validation.MaxLength)
+			if err != nil {
+				return authfunction.FieldDefinition{}, fmt.Errorf("function %q: field %q maxLength: %w", functionName, field.Name, err)
+			}
+			compiled.MaxLength = value
+		}
+	}
+	if field.Security != nil {
+		compiled.HashAlgorithm = field.Security.Hash.Algorithm
+	}
+	return compiled, nil
+}
+
+func executionValue(value any) (any, error) {
+	if integer, ok := value.(manifest.CanonicalInteger); ok {
+		return canonicalInteger(integer)
+	}
+	switch value.(type) {
+	case string, bool:
+		return value, nil
+	default:
+		return nil, fmt.Errorf("unsupported validated default representation %T", value)
+	}
+}
+
+func canonicalInteger(value manifest.CanonicalInteger) (*big.Int, error) {
+	integer, ok := new(big.Int).SetString(value.String(), 10)
+	if !ok {
+		return nil, fmt.Errorf("invalid canonical integer %q", value.String())
+	}
+	return integer, nil
+}
+
+func hasCapability(capabilities []string, target string) bool {
+	for _, capability := range capabilities {
+		if capability == target {
+			return true
+		}
+	}
+	return false
+}
