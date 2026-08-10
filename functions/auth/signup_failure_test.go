@@ -66,7 +66,7 @@ func TestExecuteSignupIdentityConflictInsideTransactionDoesNotPersistCredential(
 }
 
 func TestExecuteSignupRequiresSemanticDependencies(t *testing.T) {
-	t_, err := ExecuteSignup(
+	_, err := ExecuteSignup(
 		context.Background(),
 		referenceSignup("uuidv7", "scrypt"),
 		Dependencies{},
