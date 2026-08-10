@@ -1,0 +1,7 @@
+{
+  "protocolVersion": "beebox.invocation/v1",
+  "ok": true,
+  "result": {
+    "challengeId": "dummy-opaque-challenge"
+  }
+}
