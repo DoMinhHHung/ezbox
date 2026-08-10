@@ -16,7 +16,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const postgresIntegrationDSNEnv = "BEEBOX_POSTGRES_TEST_DSN"
+const (
+	postgresIntegrationDSNEnv          = "BEEBOX_POSTGRES_TEST_DSN"
+	postgresIntegrationUniquenessScope = "integration-auth-scope"
+)
 
 var postgresIntegrationVerificationKey = []byte("0123456789abcdef0123456789abcdef")
 
@@ -26,6 +29,11 @@ type postgresIntegrationHarness struct {
 }
 
 func newPostgresIntegrationHarness(t *testing.T) *postgresIntegrationHarness {
+	t.Helper()
+	return newPostgresIntegrationHarnessWithScope(t, postgresIntegrationUniquenessScope)
+}
+
+func newPostgresIntegrationHarnessWithScope(t *testing.T, uniquenessScope string) *postgresIntegrationHarness {
 	t.Helper()
 	dsn := os.Getenv(postgresIntegrationDSNEnv)
 	if dsn == "" {
@@ -79,7 +87,7 @@ func newPostgresIntegrationHarness(t *testing.T) *postgresIntegrationHarness {
 		t.Fatalf("ping isolated PostgreSQL pool: %v", err)
 	}
 
-	adapter, err := New(pool)
+	adapter, err := New(pool, uniquenessScope)
 	if err != nil {
 		pool.Close()
 		_, _ = adminPool.Exec(context.Background(), `DROP SCHEMA `+identifier+` CASCADE`)
