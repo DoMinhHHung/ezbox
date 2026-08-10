@@ -279,7 +279,7 @@ func doRequest(t *testing.T, method, url, contentType, body string) *http.Respon
 }
 
 func readBody(t *testing.T, response *http.Response) []byte {
-	 t.Helper()
+	t.Helper()
 	defer func() { _ = response.Body.Close() }()
 	body, err := io.ReadAll(response.Body)
 	if err != nil {
