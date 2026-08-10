@@ -1,0 +1,10 @@
+{
+  "protocolVersion": "beebox.invocation/v1",
+  "operation": "verify",
+  "function": "signup",
+  "verification": {
+    "method": "email_otp",
+    "challengeId": "dummy-opaque-challenge",
+    "candidate": "123456"
+  }
+}

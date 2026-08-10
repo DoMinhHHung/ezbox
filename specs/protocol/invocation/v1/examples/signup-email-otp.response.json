@@ -1,0 +1,13 @@
+{
+  "protocolVersion": "beebox.invocation/v1",
+  "ok": true,
+  "result": {
+    "identity": {
+      "id": "01912345-6789-7abc-8def-0123456789ab",
+      "status": "pending_verification"
+    },
+    "verification": {
+      "challengeId": "dummy-opaque-challenge"
+    }
+  }
+}

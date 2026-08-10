@@ -1,0 +1,221 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:beebox:spec:protocol:invocation:v1",
+  "title": "BeeBox Runtime Invocation Protocol v1",
+  "description": "Transport-neutral JSON request and response documents for the currently maintained BeeBox Runtime execution operations.",
+  "$ref": "#/$defs/document",
+  "$defs": {
+    "functionName": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$"
+    },
+    "document": {
+      "oneOf": [
+        { "$ref": "#/$defs/request" },
+        { "$ref": "#/$defs/response" }
+      ]
+    },
+    "request": {
+      "oneOf": [
+        { "$ref": "#/$defs/invokeRequest" },
+        { "$ref": "#/$defs/verifyRequest" }
+      ]
+    },
+    "invokeRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocolVersion", "operation", "function", "input"],
+      "properties": {
+        "protocolVersion": { "const": "beebox.invocation/v1" },
+        "operation": { "const": "invoke" },
+        "function": { "$ref": "#/$defs/functionName" },
+        "input": {
+          "type": "object",
+          "description": "Caller input for the selected logical function. Function-specific field semantics are validated by maintained function execution, not duplicated in this protocol schema."
+        }
+      }
+    },
+    "verifyRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocolVersion", "operation", "function", "verification"],
+      "properties": {
+        "protocolVersion": { "const": "beebox.invocation/v1" },
+        "operation": { "const": "verify" },
+        "function": { "$ref": "#/$defs/functionName" },
+        "verification": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["method", "challengeId", "candidate"],
+          "properties": {
+            "method": { "const": "email_otp" },
+            "challengeId": { "type": "string", "minLength": 1 },
+            "candidate": {
+              "type": "string",
+              "description": "Candidate value is intentionally not shape-validated as a six-digit OTP here; malformed/wrong candidates remain maintained verification attempts and must not gain a free rejection path outside attempt accounting."
+            }
+          }
+        }
+      }
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": {
+        "type": ["string", "boolean", "integer"]
+      },
+      "description": "Developer-declared non-sensitive maintained identity fields only."
+    },
+    "verificationCorrelation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["challengeId"],
+      "properties": {
+        "challengeId": { "type": "string", "minLength": 1 }
+      }
+    },
+    "signupResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["identity"],
+      "properties": {
+        "identity": { "$ref": "#/$defs/identity" },
+        "verification": { "$ref": "#/$defs/verificationCorrelation" }
+      }
+    },
+    "signupResultWithVerification": {
+      "allOf": [
+        { "$ref": "#/$defs/signupResult" },
+        {
+          "type": "object",
+          "required": ["verification"]
+        }
+      ]
+    },
+    "verificationResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["challengeId"],
+      "properties": {
+        "challengeId": { "type": "string", "minLength": 1 }
+      }
+    },
+    "validationIssue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "reason"],
+      "properties": {
+        "field": { "type": "string", "minLength": 1 },
+        "reason": {
+          "type": "string",
+          "enum": ["required", "unknown_field", "invalid_type", "invalid_value"]
+        }
+      }
+    },
+    "invalidRequestError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code"],
+      "properties": {
+        "code": { "const": "invalid_request" },
+        "message": { "type": "string" },
+        "issues": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/validationIssue" }
+        }
+      }
+    },
+    "identityConflictError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "field"],
+      "properties": {
+        "code": { "const": "identity_conflict" },
+        "message": { "type": "string" },
+        "field": { "type": "string", "minLength": 1 }
+      }
+    },
+    "simpleError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "function_not_found",
+            "unsupported_function",
+            "unsupported_operation",
+            "execution_unavailable",
+            "verification_invalid",
+            "verification_expired",
+            "verification_exhausted",
+            "verification_consumed",
+            "verification_challenge_not_found",
+            "verification_dispatch_failed",
+            "internal_error"
+          ]
+        },
+        "message": { "type": "string" }
+      }
+    },
+    "protocolError": {
+      "oneOf": [
+        { "$ref": "#/$defs/invalidRequestError" },
+        { "$ref": "#/$defs/identityConflictError" },
+        { "$ref": "#/$defs/simpleError" }
+      ]
+    },
+    "successResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocolVersion", "ok", "result"],
+      "properties": {
+        "protocolVersion": { "const": "beebox.invocation/v1" },
+        "ok": { "const": true },
+        "result": {
+          "oneOf": [
+            { "$ref": "#/$defs/signupResult" },
+            { "$ref": "#/$defs/verificationResult" }
+          ]
+        }
+      }
+    },
+    "failureResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocolVersion", "ok", "error"],
+      "properties": {
+        "protocolVersion": { "const": "beebox.invocation/v1" },
+        "ok": { "const": false },
+        "error": { "$ref": "#/$defs/protocolError" },
+        "result": { "$ref": "#/$defs/signupResultWithVerification" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "error": {
+                "type": "object",
+                "properties": {
+                  "code": { "const": "verification_dispatch_failed" }
+                },
+                "required": ["code"]
+              }
+            },
+            "required": ["error"]
+          },
+          "then": { "required": ["result"] },
+          "else": { "properties": { "result": false } }
+        }
+      ]
+    },
+    "response": {
+      "oneOf": [
+        { "$ref": "#/$defs/successResponse" },
+        { "$ref": "#/$defs/failureResponse" }
+      ]
+    }
+  }
+}

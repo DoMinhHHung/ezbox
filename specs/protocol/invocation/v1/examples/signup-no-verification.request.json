@@ -1,0 +1,9 @@
+{
+  "protocolVersion": "beebox.invocation/v1",
+  "operation": "invoke",
+  "function": "signupBasic",
+  "input": {
+    "email": "alice@example.com",
+    "password": "dummy-password-example"
+  }
+}
