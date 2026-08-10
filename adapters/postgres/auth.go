@@ -22,8 +22,7 @@ import (
 // semantic storage boundaries. Its Go shape is internal/unfrozen provider work,
 // not a public BeeBox provider SDK contract.
 type Adapter struct {
-	pool                    *pgxpool.Pool
-	identityUniquenessScope string
+	pool *pgxpool.Pool
 }
 
 var (
@@ -34,19 +33,13 @@ var (
 	_ auth.VerificationChallengeStore = (*transactionStore)(nil)
 )
 
-// New constructs an adapter around an already configured PostgreSQL pool and
-// one explicit semantic identity-uniqueness scope. This opaque scope is not
-// provider configuration and this PR does not assign it meaning such as
-// function, tenant, or global identity namespace; canonical ownership of that
-// semantic scope remains to be defined before Runtime provider wiring.
-func New(pool *pgxpool.Pool, identityUniquenessScope string) (*Adapter, error) {
+// New constructs an adapter around an already configured PostgreSQL pool.
+// Runtime provider resolution/configuration deliberately remains outside this slice.
+func New(pool *pgxpool.Pool) (*Adapter, error) {
 	if pool == nil {
 		return nil, errors.New("postgres auth adapter requires a connection pool")
 	}
-	if identityUniquenessScope == "" {
-		return nil, errors.New("postgres auth adapter requires an explicit identity uniqueness scope")
-	}
-	return &Adapter{pool: pool, identityUniquenessScope: identityUniquenessScope}, nil
+	return &Adapter{pool: pool}, nil
 }
 
 func (a *Adapter) CreateIdentity(ctx context.Context, identity auth.Identity) (auth.IdentityRef, error) {
@@ -59,7 +52,7 @@ func (a *Adapter) CreateIdentity(ctx context.Context, identity auth.Identity) (a
 
 	var ref auth.IdentityRef
 	err := a.withTransaction(ctx, func(txCtx context.Context, tx pgx.Tx) error {
-		created, err := (&transactionStore{tx: tx, identityUniquenessScope: a.identityUniquenessScope}).CreateIdentity(txCtx, identity)
+		created, err := (&transactionStore{tx: tx}).CreateIdentity(txCtx, identity)
 		if err != nil {
 			return err
 		}
@@ -87,7 +80,7 @@ func (a *Adapter) WithinTransaction(
 	}
 
 	return a.withTransaction(ctx, func(txCtx context.Context, tx pgx.Tx) error {
-		return fn(txCtx, &transactionStore{tx: tx, identityUniquenessScope: a.identityUniquenessScope})
+		return fn(txCtx, &transactionStore{tx: tx})
 	})
 }
 
@@ -112,8 +105,7 @@ func (a *Adapter) withTransaction(ctx context.Context, fn func(context.Context, 
 }
 
 type transactionStore struct {
-	tx                      pgx.Tx
-	identityUniquenessScope string
+	tx pgx.Tx
 }
 
 func (s *transactionStore) CreateIdentity(ctx context.Context, identity auth.Identity) (auth.IdentityRef, error) {
@@ -123,11 +115,7 @@ func (s *transactionStore) CreateIdentity(ctx context.Context, identity auth.Ide
 	if s == nil || s.tx == nil {
 		return "", errors.New("postgres auth transaction store is not initialized")
 	}
-	if s.identityUniquenessScope == "" {
-		return "", errors.New("postgres auth transaction store requires an identity uniqueness scope")
-	}
-
-	fieldsJSON, uniqueValues, err := encodeIdentity(identity, s.identityUniquenessScope)
+	fieldsJSON, uniqueValues, err := encodeIdentity(identity)
 	if err != nil {
 		return "", err
 	}
@@ -144,14 +132,12 @@ func (s *transactionStore) CreateIdentity(ctx context.Context, identity auth.Ide
 				FROM beebox_auth_identity_unique_values
 				WHERE lock_key_high = $1
 				  AND lock_key_low = $2
-				  AND scope_key = $3
-				  AND field_name = $4
-				  AND value_type = $5
-				  AND value_text = $6
+				  AND field_name = $3
+				  AND value_type = $4
+				  AND value_text = $5
 			)`,
 			unique.lockHigh,
 			unique.lockLow,
-			s.identityUniquenessScope,
 			unique.field,
 			unique.valueType,
 			unique.valueText,
@@ -178,16 +164,14 @@ func (s *transactionStore) CreateIdentity(ctx context.Context, identity auth.Ide
 		if _, err := s.tx.Exec(ctx, `
 			INSERT INTO beebox_auth_identity_unique_values (
 				identity_ref,
-				scope_key,
 				field_name,
 				value_type,
 				value_text,
 				lock_key_high,
 				lock_key_low
 			)
-			VALUES ($1::uuid, $2, $3, $4, $5, $6, $7)`,
+			VALUES ($1::uuid, $2, $3, $4, $5, $6)`,
 			identityRef,
-			s.identityUniquenessScope,
 			unique.field,
 			unique.valueType,
 			unique.valueText,
@@ -531,7 +515,7 @@ type semanticUniqueValue struct {
 	lockLow   int32
 }
 
-func encodeIdentity(identity auth.Identity, uniquenessScope string) ([]byte, []semanticUniqueValue, error) {
+func encodeIdentity(identity auth.Identity) ([]byte, []semanticUniqueValue, error) {
 	stored := make(map[string]storedIdentityValue, len(identity.Fields))
 	for field, value := range identity.Fields {
 		encoded, err := encodeIdentityValue(value)
@@ -552,7 +536,7 @@ func encodeIdentity(identity auth.Identity, uniquenessScope string) ([]byte, []s
 		if !ok {
 			continue
 		}
-		high, low := semanticUniqueLock(uniquenessScope, field, value.Type, value.Value)
+		high, low := semanticUniqueLock(field, value.Type, value.Value)
 		unique = append(unique, semanticUniqueValue{
 			field:     field,
 			valueType: value.Type,
@@ -602,9 +586,8 @@ func encodeIdentityValue(value any) (storedIdentityValue, error) {
 	}
 }
 
-func semanticUniqueLock(scope, field, valueType, value string) (int32, int32) {
+func semanticUniqueLock(field, valueType, value string) (int32, int32) {
 	hash := sha256.New()
-	writeLockPart(hash, scope)
 	writeLockPart(hash, field)
 	writeLockPart(hash, valueType)
 	writeLockPart(hash, value)
