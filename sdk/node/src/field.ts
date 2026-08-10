@@ -117,7 +117,9 @@ class TextFieldBuilder implements FieldDeclaration {
   constructor(
     private readonly type: "email" | "phone" | "string",
     private readonly state: TextState,
-  ) {}
+  ) {
+    deepFreeze(this);
+  }
 
   required(): TextFieldBuilder {
     if (this.state.hasDefault) {
@@ -198,7 +200,9 @@ class ScalarFieldBuilder<Type extends "boolean" | "timestamp", Default extends b
   constructor(
     private readonly type: Type,
     private readonly state: CommonState<Default>,
-  ) {}
+  ) {
+    deepFreeze(this);
+  }
 
   required(): ScalarFieldBuilder<Type, Default> {
     if (this.state.hasDefault) {
@@ -256,7 +260,9 @@ interface IntegerState extends CommonState<bigint> {}
 class IntegerFieldBuilder implements FieldDeclaration {
   readonly [FIELD_DECLARATION] = registerFieldDeclaration(this);
 
-  constructor(private readonly state: IntegerState) {}
+  constructor(private readonly state: IntegerState) {
+    deepFreeze(this);
+  }
 
   required(): IntegerFieldBuilder {
     if (this.state.hasDefault) {
@@ -308,7 +314,9 @@ class IntegerFieldBuilder implements FieldDeclaration {
 class CallerIDFieldBuilder implements FieldDeclaration {
   readonly [FIELD_DECLARATION] = registerFieldDeclaration(this);
 
-  constructor(private readonly state: CommonState<string>) {}
+  constructor(private readonly state: CommonState<string>) {
+    deepFreeze(this);
+  }
 
   unique(): CallerIDFieldBuilder {
     return new CallerIDFieldBuilder({ ...this.state, unique: true });
@@ -353,7 +361,9 @@ class GeneratedIDFieldBuilder implements FieldDeclaration {
   constructor(
     private readonly name: string,
     private readonly strategy: IDGenerationStrategy,
-  ) {}
+  ) {
+    deepFreeze(this);
+  }
 
   toCanonical(_context: BuildContext): CanonicalField {
     return deepFreeze({
@@ -370,7 +380,9 @@ class GeneratedIDFieldBuilder implements FieldDeclaration {
 class IDFieldBuilder implements FieldDeclaration {
   readonly [FIELD_DECLARATION] = registerFieldDeclaration(this);
 
-  constructor(private readonly name: string) {}
+  constructor(private readonly name: string) {
+    deepFreeze(this);
+  }
 
   uuidv7(): GeneratedIDFieldBuilder {
     return new GeneratedIDFieldBuilder(this.name, "uuidv7");
@@ -423,7 +435,9 @@ interface PasswordState {
 class PasswordFieldBuilder implements FieldDeclaration {
   readonly [FIELD_DECLARATION] = registerFieldDeclaration(this);
 
-  constructor(private readonly state: PasswordState) {}
+  constructor(private readonly state: PasswordState) {
+    deepFreeze(this);
+  }
 
   required(): PasswordFieldBuilder {
     return new PasswordFieldBuilder({ ...this.state, required: true });
@@ -491,7 +505,9 @@ class EnumFieldBuilder<Value extends string> implements FieldDeclaration {
     private readonly uniqueValue = false,
     private readonly sensitiveValue = false,
     private readonly defaultValue: Value | undefined = undefined,
-  ) {}
+  ) {
+    deepFreeze(this);
+  }
 
   required(): EnumFieldBuilder<Value> {
     if (this.defaultValue !== undefined) {
@@ -544,6 +560,19 @@ class EnumFieldBuilder<Value extends string> implements FieldDeclaration {
       enum: { values: [...this.values] },
     });
   }
+}
+
+for (const prototype of [
+  TextFieldBuilder.prototype,
+  ScalarFieldBuilder.prototype,
+  IntegerFieldBuilder.prototype,
+  CallerIDFieldBuilder.prototype,
+  GeneratedIDFieldBuilder.prototype,
+  IDFieldBuilder.prototype,
+  PasswordFieldBuilder.prototype,
+  EnumFieldBuilder.prototype,
+]) {
+  Object.freeze(prototype);
 }
 
 export const field = Object.freeze({
