@@ -6,10 +6,14 @@ import (
 	"strings"
 )
 
-const ManifestPathEnv = "BEEBOX_MANIFEST_PATH"
+const (
+	ManifestPathEnv      = "BEEBOX_MANIFEST_PATH"
+	RuntimeConfigPathEnv = "BEEBOX_RUNTIME_CONFIG_PATH"
+)
 
 type Config struct {
-	ManifestPath string
+	ManifestPath      string
+	RuntimeConfigPath string
 }
 
 func Load() (Config, error) {
@@ -18,5 +22,8 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("required environment variable %s is not set", ManifestPathEnv)
 	}
 
-	return Config{ManifestPath: manifestPath}, nil
+	return Config{
+		ManifestPath:      manifestPath,
+		RuntimeConfigPath: strings.TrimSpace(os.Getenv(RuntimeConfigPathEnv)),
+	}, nil
 }

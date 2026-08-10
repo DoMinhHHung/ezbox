@@ -18,11 +18,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+const defaultProviderDomain = "beebox.postgres.default"
+
 // Adapter is the first PostgreSQL implementation of BeeBox's current auth
 // semantic storage boundaries. Its Go shape is internal/unfrozen provider work,
 // not a public BeeBox provider SDK contract.
 type Adapter struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
+	domain string
 }
 
 var (
@@ -33,20 +36,32 @@ var (
 	_ auth.VerificationChallengeStore = (*transactionStore)(nil)
 )
 
-// New constructs an adapter around an already configured PostgreSQL pool.
-// Runtime provider resolution/configuration deliberately remains outside this slice.
+// New constructs an adapter around an already configured PostgreSQL pool using
+// the adapter's legacy/default provider domain. Runtime provider resolution uses
+// NewWithDomain so configured provider IDs define explicit semantic domains.
 func New(pool *pgxpool.Pool) (*Adapter, error) {
+	return NewWithDomain(pool, defaultProviderDomain)
+}
+
+// NewWithDomain constructs an adapter whose domain is provider-internal WHERE
+// state. Different domains remain separate semantic IdentityStore uniqueness
+// namespaces and verification lifecycles even when they share one database and
+// schema. The domain is not canonical Function/Manifest/Plan state.
+func NewWithDomain(pool *pgxpool.Pool, domain string) (*Adapter, error) {
 	if pool == nil {
 		return nil, errors.New("postgres auth adapter requires a connection pool")
 	}
-	return &Adapter{pool: pool}, nil
+	if domain == "" {
+		return nil, errors.New("postgres auth adapter requires a provider domain")
+	}
+	return &Adapter{pool: pool, domain: domain}, nil
 }
 
 func (a *Adapter) CreateIdentity(ctx context.Context, identity auth.Identity) (auth.IdentityRef, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if a == nil || a.pool == nil {
+	if a == nil || a.pool == nil || a.domain == "" {
 		return "", errors.New("postgres auth adapter is not initialized")
 	}
 
@@ -72,7 +87,7 @@ func (a *Adapter) WithinTransaction(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if a == nil || a.pool == nil {
+	if a == nil || a.pool == nil || a.domain == "" {
 		return errors.New("postgres auth adapter is not initialized")
 	}
 	if fn == nil {
@@ -92,7 +107,7 @@ func (a *Adapter) withTransaction(
 	if err != nil {
 		return safePostgresError("begin transaction", err)
 	}
-	store := &transactionStore{tx: tx}
+	store := &transactionStore{tx: tx, domain: a.domain}
 
 	if err := fn(ctx, store); err != nil {
 		_ = tx.Rollback(context.WithoutCancel(ctx))
@@ -119,6 +134,7 @@ type enrolledVerificationChallenge struct {
 
 type transactionStore struct {
 	tx                    pgx.Tx
+	domain                string
 	enrolledVerifications []enrolledVerificationChallenge
 }
 
@@ -126,7 +142,7 @@ func (s *transactionStore) CreateIdentity(ctx context.Context, identity auth.Ide
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if s == nil || s.tx == nil {
+	if s == nil || s.tx == nil || s.domain == "" {
 		return "", errors.New("postgres auth transaction store is not initialized")
 	}
 	fieldsJSON, uniqueValues, err := encodeIdentity(identity)
@@ -135,7 +151,8 @@ func (s *transactionStore) CreateIdentity(ctx context.Context, identity auth.Ide
 	}
 
 	for _, unique := range uniqueValues {
-		if _, err := s.tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, $2)`, unique.lockHigh, unique.lockLow); err != nil {
+		lockHigh, lockLow := semanticUniqueLock(s.domain, unique.field, unique.valueType, unique.valueText)
+		if _, err := s.tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, $2)`, lockHigh, lockLow); err != nil {
 			return "", safePostgresError("lock semantic identity uniqueness", err)
 		}
 
@@ -144,14 +161,16 @@ func (s *transactionStore) CreateIdentity(ctx context.Context, identity auth.Ide
 			SELECT EXISTS (
 				SELECT 1
 				FROM beebox_auth_identity_unique_values
-				WHERE lock_key_high = $1
-				  AND lock_key_low = $2
-				  AND field_name = $3
-				  AND value_type = $4
-				  AND value_text = $5
+				WHERE provider_domain = $1
+				  AND lock_key_high = $2
+				  AND lock_key_low = $3
+				  AND field_name = $4
+				  AND value_type = $5
+				  AND value_text = $6
 			)`,
-			unique.lockHigh,
-			unique.lockLow,
+			s.domain,
+			lockHigh,
+			lockLow,
 			unique.field,
 			unique.valueType,
 			unique.valueText,
@@ -175,8 +194,10 @@ func (s *transactionStore) CreateIdentity(ctx context.Context, identity auth.Ide
 	}
 
 	for _, unique := range uniqueValues {
+		lockHigh, lockLow := semanticUniqueLock(s.domain, unique.field, unique.valueType, unique.valueText)
 		if _, err := s.tx.Exec(ctx, `
 			INSERT INTO beebox_auth_identity_unique_values (
+				provider_domain,
 				identity_ref,
 				field_name,
 				value_type,
@@ -184,13 +205,14 @@ func (s *transactionStore) CreateIdentity(ctx context.Context, identity auth.Ide
 				lock_key_high,
 				lock_key_low
 			)
-			VALUES ($1::uuid, $2, $3, $4, $5, $6)`,
+			VALUES ($1, $2::uuid, $3, $4, $5, $6, $7)`,
+			s.domain,
 			identityRef,
 			unique.field,
 			unique.valueType,
 			unique.valueText,
-			unique.lockHigh,
-			unique.lockLow,
+			lockHigh,
+			lockLow,
 		); err != nil {
 			return "", safePostgresError("persist semantic identity uniqueness", err)
 		}
@@ -207,7 +229,7 @@ func (s *transactionStore) StoreCredential(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if s == nil || s.tx == nil {
+	if s == nil || s.tx == nil || s.domain == "" {
 		return errors.New("postgres auth transaction store is not initialized")
 	}
 
@@ -236,7 +258,7 @@ func (s *transactionStore) CreateVerificationChallenge(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if s == nil || s.tx == nil {
+	if s == nil || s.tx == nil || s.domain == "" {
 		return errors.New("postgres auth transaction store is not initialized")
 	}
 
@@ -255,6 +277,7 @@ func (s *transactionStore) CreateVerificationChallenge(
 	var createdAt time.Time
 	if err := s.tx.QueryRow(ctx, `
 		INSERT INTO beebox_auth_verification_challenges (
+			provider_domain,
 			function_name,
 			challenge_id,
 			identity_ref,
@@ -267,8 +290,9 @@ func (s *transactionStore) CreateVerificationChallenge(
 			failed_attempts,
 			consumed_at
 		)
-		VALUES ($1, $2, $3::uuid, $4, $5, $6, clock_timestamp(), $7, $8, '0', NULL)
+		VALUES ($1, $2, $3, $4::uuid, $5, $6, $7, clock_timestamp(), $8, $9, '0', NULL)
 		RETURNING created_at`,
+		s.domain,
 		challenge.Function,
 		challenge.ChallengeID,
 		string(challenge.Identity),
@@ -311,7 +335,7 @@ func (a *Adapter) ApplyVerificationAttempt(
 	if err := ctx.Err(); err != nil {
 		return auth.VerificationAttemptResult{}, err
 	}
-	if a == nil || a.pool == nil {
+	if a == nil || a.pool == nil || a.domain == "" {
 		return auth.VerificationAttemptResult{}, errors.New("postgres auth adapter is not initialized")
 	}
 	if attempt.Evaluate == nil {
@@ -352,9 +376,11 @@ func (a *Adapter) ApplyVerificationAttempt(
 			consumed_at IS NOT NULL,
 			clock_timestamp()
 		FROM beebox_auth_verification_challenges
-		WHERE function_name = $1
-		  AND challenge_id = $2
+		WHERE provider_domain = $1
+		  AND function_name = $2
+		  AND challenge_id = $3
 		FOR UPDATE`,
+		a.domain,
 		attempt.Function,
 		attempt.ChallengeID,
 	).Scan(
@@ -427,8 +453,10 @@ func (a *Adapter) ApplyVerificationAttempt(
 		if _, err := tx.Exec(ctx, `
 			UPDATE beebox_auth_verification_challenges
 			SET consumed_at = clock_timestamp()
-			WHERE function_name = $1
-			  AND challenge_id = $2`,
+			WHERE provider_domain = $1
+			  AND function_name = $2
+			  AND challenge_id = $3`,
+			a.domain,
 			attempt.Function,
 			attempt.ChallengeID,
 		); err != nil {
@@ -437,6 +465,7 @@ func (a *Adapter) ApplyVerificationAttempt(
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO beebox_auth_verification_completions (
+				provider_domain,
 				function_name,
 				challenge_id,
 				identity_ref,
@@ -444,7 +473,8 @@ func (a *Adapter) ApplyVerificationAttempt(
 				target_value,
 				completed_at
 			)
-			VALUES ($1, $2, $3::uuid, $4, $5, clock_timestamp())`,
+			VALUES ($1, $2, $3, $4::uuid, $5, $6, clock_timestamp())`,
+			a.domain,
 			attempt.Function,
 			attempt.ChallengeID,
 			identityRef,
@@ -463,9 +493,11 @@ func (a *Adapter) ApplyVerificationAttempt(
 	failedAttempts.Add(failedAttempts, big.NewInt(1))
 	if _, err := tx.Exec(ctx, `
 		UPDATE beebox_auth_verification_challenges
-		SET failed_attempts = $3
-		WHERE function_name = $1
-		  AND challenge_id = $2`,
+		SET failed_attempts = $4
+		WHERE provider_domain = $1
+		  AND function_name = $2
+		  AND challenge_id = $3`,
+		a.domain,
 		attempt.Function,
 		attempt.ChallengeID,
 		failedAttempts.String(),
@@ -502,8 +534,6 @@ type semanticUniqueValue struct {
 	field     string
 	valueType string
 	valueText string
-	lockHigh  int32
-	lockLow   int32
 }
 
 func encodeIdentity(identity auth.Identity) ([]byte, []semanticUniqueValue, error) {
@@ -527,22 +557,13 @@ func encodeIdentity(identity auth.Identity) ([]byte, []semanticUniqueValue, erro
 		if !ok {
 			continue
 		}
-		high, low := semanticUniqueLock(field, value.Type, value.Value)
 		unique = append(unique, semanticUniqueValue{
 			field:     field,
 			valueType: value.Type,
 			valueText: value.Value,
-			lockHigh:  high,
-			lockLow:   low,
 		})
 	}
 	sort.Slice(unique, func(i, j int) bool {
-		if unique[i].lockHigh != unique[j].lockHigh {
-			return unique[i].lockHigh < unique[j].lockHigh
-		}
-		if unique[i].lockLow != unique[j].lockLow {
-			return unique[i].lockLow < unique[j].lockLow
-		}
 		if unique[i].field != unique[j].field {
 			return unique[i].field < unique[j].field
 		}
@@ -577,8 +598,9 @@ func encodeIdentityValue(value any) (storedIdentityValue, error) {
 	}
 }
 
-func semanticUniqueLock(field, valueType, value string) (int32, int32) {
+func semanticUniqueLock(domain, field, valueType, value string) (int32, int32) {
 	hash := sha256.New()
+	writeLockPart(hash, domain)
 	writeLockPart(hash, field)
 	writeLockPart(hash, valueType)
 	writeLockPart(hash, value)

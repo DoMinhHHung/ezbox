@@ -1,185 +1,201 @@
 # BeeBox Runtime
 
-This directory contains the Go Runtime implementation. The Runtime is a consumer of the canonical BeeBox contracts under `specs/`; Go structs are implementation details and are not normative protocol definitions.
+This directory contains the Go Runtime implementation. The Runtime consumes the canonical BeeBox contracts under `specs/`; Runtime configuration and Go structs are implementation details, not normative Function/Capability/Manifest definitions.
 
-## Current lifecycle
+## WHAT and WHERE
 
-The Runtime definition plane currently implements:
-
-```text
-BEEBOX_MANIFEST_PATH
-        |
-        v
-bounded Manifest file load
-        |
-        v
-explicit version checks
-        |
-        v
-Canonical Manifest / Capability JSON Schema validation
-        |
-        v
-nested Function Spec validation
-        |
-        v
-semantic cross-reference validation
-        |
-        v
-deterministic in-memory execution plan
-        |
-        v
-definition-plane ready
-```
-
-The first execution-plane slices now exist in-process for planned `beebox.auth.signup` functions without verification and with current `email_otp` issuance/consumption:
+BeeBox keeps application semantics separate from deployment configuration:
 
 ```text
-validated Runtime plan
-        |
-        v
-logical function dispatch
-        |
-        v
-maintained functions/auth execution
-        |
-        +-- no verification signup
-        |     `-- identity / credential persistence
-        |
-        +-- email_otp issuance
-        |     `-- secure OTP + keyed verifier
-        |     `-- identity / credential / challenge transaction
-        |     `-- post-commit EmailSender submission
-        |
-        `-- email_otp consumption
-              `-- atomic VerificationStore lifecycle transition
-              `-- HMAC verifier derivation + constant-time compare
-              `-- invalid / expired / exhausted / consumed outcomes
-              `-- durable BeeBox-owned verification completion
+source / Canonical Manifest = WHAT
+Runtime YAML + ENV          = WHERE
 ```
 
-The Runtime binary still only validates and plans the Manifest, reports success, and exits with status 0. There is no public function request server, HTTP/gRPC invocation protocol, provider resolver, or fake forever loop. Tests invoke the execution boundary directly in-process.
+The Manifest continues to describe function kinds, fields, validation, hashing, verification, and required semantic capabilities. It does not contain PostgreSQL DSNs, Gmail credentials, provider IDs, or provider bindings.
 
-`email_otp` execution now covers challenge issuance and challenge consumption in-process. Consumption enforces the canonical one-time lifecycle through an injected semantic VerificationStore boundary, including failed-attempt budgeting, expiry, replay prevention, and durable BeeBox-owned verification completion. It still does not expose a public verification endpoint, resend behavior, or real provider implementation.
-
-Startup failure exits non-zero before the Runtime is considered ready.
-
-## Configuration
-
-The current Runtime binary requires one WHERE configuration value:
+Runtime deployment configuration is a separate bounded YAML artifact selected with:
 
 ```text
 BEEBOX_MANIFEST_PATH=/path/to/beebox.manifest.json
+BEEBOX_RUNTIME_CONFIG_PATH=/path/to/beebox.runtime.yaml
 ```
 
-The Manifest remains canonical WHAT. Infrastructure configuration, credentials, provider hosts, database URLs, Redis configuration, email provider configuration, and future runtime settings remain outside the Manifest.
+`BEEBOX_MANIFEST_PATH` remains required by the current Runtime binary. `BEEBOX_RUNTIME_CONFIG_PATH` activates provider bootstrap/resolution. Keeping that second path optional currently preserves the pure definition-plane validation/planning surface used by SDK interoperability tests while there is still no public invocation server.
 
-The current in-process verified-signup execution tests inject verifier key material and semantic storage/email/verification test doubles directly. No Gmail/SMTP/Resend/provider configuration or verifier-secret ENV/YAML surface is introduced by these slices.
+## Definition plane
 
-Example:
-
-```sh
-BEEBOX_MANIFEST_PATH=./specs/protocol/v1/examples/auth-signup-manifest.json \
-  go run ./apps/runtime/cmd/runtime
-```
-
-A missing or unreadable Manifest path fails explicitly. The initial file input mechanism is intentionally the only Manifest transport; URL loading, stdin streaming, remote registry fetches, synchronization, and hot reload are out of scope.
-
-## Input boundary
-
-Manifest files are read with a fixed 1 MiB maximum input size. Empty, unreadable, oversized, and malformed JSON inputs fail before planning.
-
-The Runtime embeds the exact checked-in canonical schema files from:
+The definition plane remains provider-neutral:
 
 ```text
-specs/function/v1/function.schema.json
-specs/capability/v1/capability.schema.json
-specs/protocol/v1/manifest.schema.json
+BEEBOX_MANIFEST_PATH
+        ↓
+bounded Manifest load
+        ↓
+canonical version/schema/semantic validation
+        ↓
+deterministic Runtime Plan
+        ↓
+plan.Function.RequiredCapabilities
 ```
 
-The embedded files are the same normative JSON artifacts used by spec contract tests. Runtime does not maintain a copied schema or a second handwritten structural contract.
+A Manifest can therefore be canonical-valid even if one particular deployment has no provider capable of executing it. Provider executability is checked only when Runtime bootstrap is explicitly invoked.
 
-## Validation layers
+## Runtime config v1
 
-Runtime startup validates in this order:
-
-1. exact supported versions: `beebox.manifest/v1`, `beebox.capability/v1`, and `beebox.function/v1`;
-2. Manifest envelope and Capability Requirements through the canonical Manifest/Capability schemas;
-3. every complete nested Function Definition independently through the canonical Function Spec schema;
-4. semantic rules that the merged specs deliberately leave outside JSON Schema.
-
-Current semantic checks include:
-
-- logical function names are unique in one Manifest;
-- only currently recognized maintained-function kinds are planned: `beebox.auth.signup` and `beebox.crud.entity`;
-- field names are unique inside one Function Definition;
-- an enum default is a member of `enum.values`;
-- `validation.minLength <= validation.maxLength` when both are declared;
-- `email_otp.verification.field` references a declared `email` field;
-- Runtime-understood ID and password-hash choices are supported explicitly;
-- declared capability requirements match the maintained planning semantics currently defined for the recognized function kinds.
-
-Unsupported values never fall back to another value. In particular, Runtime does not silently convert a missing/unsupported ID strategy to UUIDv7, a missing/unsupported password hash to Argon2id, or an unsupported verification method to `email_otp`/no verification.
-
-## Execution plan
-
-The execution plan is Runtime-internal state, not a second public BeeBox protocol.
-
-For each function it retains:
-
-- logical function name;
-- function kind;
-- Function Spec version;
-- Capability Spec version;
-- canonical field semantics, including explicit generation/hash choices;
-- verification semantics when declared;
-- required semantic capabilities.
-
-For deterministic internal iteration, the plan sorts functions by logical name, fields by field name, required capabilities by capability identity, and enum values lexically. Those normalizations do not add semantic ordering to the canonical contract; they only remove incidental input ordering from Runtime behavior.
-
-The in-process execution compiler consumes this already validated plan. It does not add another function-to-capability derivation engine; transaction participation is taken from the planned `beebox.transaction` requirement. Current `email_otp` compilation preserves exact canonical `ttlSeconds` and `maxAttempts` values.
-
-## Maintained `auth.signup` execution core
-
-The maintained function slice supports valid `beebox.auth.signup` definitions with no verification and current `email_otp` issuance/consumption. Signup execution enforces required/optional input, explicit defaults, generated-field caller exclusion, unknown-field rejection, basic semantic runtime types, enum membership, and declared `minLength`/`maxLength` before persistence.
-
-BeeBox executes the currently declared ID strategies (`uuidv7`, `uuidv4`, `ulid`) and password-hash families (`argon2id`, `bcrypt`, `scrypt`) exactly, with no fallback. Password hashing is maintained function behavior: identity persistence never receives plaintext passwords, and credential persistence receives only derived credential material.
-
-No-verification password signup enrolls identity creation plus credential persistence in one semantic transaction boundary. No-verification passwordless signup does not invent a Credential Store or Transaction requirement and uses only identity persistence.
-
-For `email_otp`, maintained issuance uses a six-digit decimal OTP generated from `crypto/rand`, a cryptographically random opaque challenge ID, and HMAC-SHA-256 verifier material keyed by injected Runtime secret material. Plaintext OTP is transient only for email construction: it is not stored in the verification challenge, returned in execution output, or included in normal errors/logging.
-
-Verified signup always uses the semantic transaction required by the canonical plan:
+The first pre-alpha WHERE contract is:
 
 ```text
-Identity
-+ Credential(s), when present
-+ Verification Challenge
-→ COMMIT
-→ EmailSender.Submit
+beebox.runtime/v1
 ```
 
-Passwordless verified signup therefore still commits Identity + Verification Challenge atomically and does not invent a credential. EmailSender is outside the transaction. A post-commit dispatch failure returns a distinct internal error and does not claim that committed signup/challenge state rolled back.
+Example (`configs/runtime.example.yaml`):
 
-For consumption, Runtime passes only logical function identity, opaque challenge identity, and candidate OTP into maintained auth behavior. VerificationStore owns one atomic semantic lifecycle transition over expiry, failed-attempt accounting, one-time consume, replay prevention, and durable verification completion. Maintained Go reuses the issuance HMAC construction and `hmac.Equal`; plaintext candidate OTP is never a durable store field. Provider-specific locks, SQL transactions, Redis scripts, CAS, TTL commands, or key layouts are not exposed by the semantic port.
+```yaml
+configVersion: beebox.runtime/v1
+runtime:
+  verificationKeyEnv: BEEBOX_VERIFICATION_KEY
+providers:
+  postgres-main:
+    kind: postgres
+    dsnEnv: BEEBOX_POSTGRES_DSN
+  gmail-main:
+    kind: gmail-smtp
+    accountEnv: BEEBOX_GMAIL_ACCOUNT
+    appPasswordEnv: BEEBOX_GMAIL_APP_PASSWORD
+    timeout: 30s
+bindings:
+  signup:
+    beebox.store.identity: postgres-main
+    beebox.store.credential: postgres-main
+    beebox.store.verification: postgres-main
+    beebox.transaction: postgres-main
+    beebox.email.sender: gmail-main
+```
 
-Successful verification records BeeBox-owned verification completion for the bound identity subject/target. It does not infer or mutate developer fields such as `status`, `state`, `active`, `verified`, or `emailVerified`.
+Runtime YAML contains environment-variable references, never the referenced secret values. There is no generic `${ENV}` interpolation in v1.
 
-The semantic storage and EmailSender interfaces under `functions/auth` are initial implementation ports, not a stable public provider SDK. No SQL, PostgreSQL, Redis, SMTP, Gmail, provider selection, or infrastructure configuration is encoded in them.
+The parser is strict and bounded to 1 MiB. Malformed YAML, unknown fields, duplicate mapping keys, multiple YAML documents, unsupported versions/provider kinds, malformed provider IDs, invalid ENV references, and invalid provider-specific fields fail startup explicitly.
+
+This provider configuration is pre-alpha/internal and may evolve before a compatibility boundary is declared.
+
+## Current provider kinds
+
+Runtime currently constructs only provider kinds that have already been proven by real adapters:
+
+```text
+postgres
+  → beebox.store.identity
+  → beebox.store.credential
+  → beebox.store.verification
+  → beebox.transaction
+
+gmail-smtp
+  → beebox.email.sender
+```
+
+Capability ownership is defined by Runtime/adapter code. YAML cannot claim arbitrary additional capabilities for a provider instance.
+
+A provider ID identifies one resolved semantic provider instance. Two functions bound to `postgres-main` reuse one PostgreSQL adapter/pool and therefore share one IdentityStore semantic uniqueness domain. Different PostgreSQL provider IDs represent different resolved IdentityStore domains.
+
+## Resolution
+
+For each capability already present in `plan.Function.RequiredCapabilities`, Runtime resolves configured providers as follows:
+
+```text
+0 matching providers  → fail
+1 matching provider   → auto-resolve
+>1 matching providers → fail as ambiguous unless explicitly bound
+```
+
+Runtime never chooses by YAML order, alphabetical preference, previous resolution, or function name. Ambiguity errors list provider IDs deterministically.
+
+Explicit bindings are keyed by logical function + semantic capability. A binding must reference an existing planned function, a capability that function actually requires, and a provider kind that really satisfies that capability. Explicit bindings are also valid when auto-resolution would have been unambiguous.
+
+The resolver consumes `RequiredCapabilities`; it does not independently re-derive password, verification, or email capability requirements.
+
+## Transaction co-location
+
+For current maintained `beebox.auth.signup`, if `beebox.transaction` is required, every transactional storage capability required by that function must resolve to the same provider instance:
+
+```text
+beebox.store.identity
+beebox.store.credential   (when required)
+beebox.store.verification (when required)
+beebox.transaction
+        ↓
+same provider ID
+```
+
+A split such as Identity on `postgres-a` and Transaction on `postgres-b` fails bootstrap. Runtime does not compose distributed transactions or implement two-phase commit.
+
+`beebox.email.sender` is deliberately outside this transaction cohort. The maintained flow remains storage commit first, then EmailSender submission.
+
+## Secrets
+
+Provider/runtime secret material is loaded from explicit ENV references at bootstrap time:
+
+```text
+PostgreSQL DSN      ← dsnEnv
+Gmail account       ← accountEnv
+Gmail App Password  ← appPasswordEnv
+verification key    ← runtime.verificationKeyEnv
+```
+
+Missing referenced ENV values fail safely and errors identify only the ENV variable name, not its value.
+
+For current `email_otp`, the verification-key ENV value must be standard base64 and decode to at least 32 bytes. Invalid base64 is not treated as raw text, short values are not padded/hashed/truncated, and the key is not copied into the Manifest or Runtime Plan. A plan with no `email_otp` function does not require the verification key.
+
+## Provider construction and lifecycle
+
+Provider construction is intentionally finite and explicit:
+
+```text
+postgres   → pgxpool → adapters/postgres
+gmail-smtp → adapters/gmail
+```
+
+Each configured provider ID is constructed once and reused by every function/capability bound to that ID. PostgreSQL pools live for the resolved Runtime bootstrap lifetime and are closed when that bootstrap is closed. If later provider construction fails, already-created resources are cleaned up before bootstrap returns an error.
+
+Runtime provider bootstrap **does not run PostgreSQL migrations**. Migration ordering, locking, rollback, and production approval are separate operational concerns. Integration tests explicitly prepare isolated schemas before exercising resolved execution.
+
+Runtime also does not perform a Gmail network/authentication health check at bootstrap. Gmail SMTP authentication remains part of actual EmailSender submission.
+
+## Execution wiring
+
+The in-process Executor now supports function-specific auth dependencies:
+
+```text
+signupCustomer
+  → postgres-customer
+  → gmail-main
+
+signupAdmin
+  → postgres-admin
+  → gmail-main
+```
+
+`Execute(ctx, functionName, ...)` and `VerifyEmailOTP(ctx, functionName, ...)` both select the dependency set resolved for that same logical function. Resolved provider IDs remain separate Runtime state and are not added to the canonical Plan.
+
+Maintained auth behavior remains unchanged: password hashing/OTP generation/verifier derivation are maintained function semantics; PostgreSQL supplies semantic storage; Gmail supplies EmailSender; email submission remains post-commit.
+
+## Current process lifecycle
+
+There is still no public invocation transport. The Runtime process validates/plans the Manifest and, when `BEEBOX_RUNTIME_CONFIG_PATH` is supplied, validates Runtime YAML, resolves/constructs providers, verifies bootstrap correctness, then exits and closes resources. This deliberately avoids inventing a fake forever loop before HTTP/gRPC/public invocation semantics exist.
+
+Pure Manifest validation/planning and Node SDK → Go Runtime smoke tests do not need provider configuration. Provider bootstrap tests invoke the deployment layer explicitly.
 
 ## Not implemented yet
 
 The Runtime does **not** yet implement:
 
-- public request dispatch or an HTTP/gRPC invocation API;
-- resend/retry/outbox/idempotency frameworks;
-- Gmail SMTP, generic SMTP, Resend, SendGrid, or other real EmailSender adapters;
-- PostgreSQL, Redis, or other real storage/provider adapters backing the verification lifecycle;
-- provider selection/resolution;
-- CRUD business execution;
-- signin, password reset, sessions, or JWT behavior;
-- migrations for auth execution;
-- remote Manifest registries or hot reload;
-- BeeBox Cloud, Account, Registry, Entitlement, or Billing dependencies;
-- commercial gating or license-server checks.
+- public HTTP/gRPC invocation or verification transport;
+- provider hot reload or remote configuration fetch;
+- Redis, MySQL, generic SMTP, Resend, SendGrid, or EntityStore providers;
+- distributed transactions;
+- automatic PostgreSQL migrations on startup;
+- provider health-monitoring framework;
+- resend/retry/outbox/worker/DLQ behavior;
+- provider plugin SDK/dynamic loading;
+- BeeBox Cloud lookups, entitlement checks, or license-server dependencies in self-hosted startup/request paths.
 
-The current signup/verification execution core is an architecture/proof vertical slice, not production-ready or externally deployable authentication yet.
+The current provider-resolution surface is an internal pre-alpha vertical slice intended to feed the next Runtime invocation-transport work.
