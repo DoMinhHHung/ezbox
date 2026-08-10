@@ -1,0 +1,8 @@
+{
+  "protocolVersion": "beebox.invocation/v1",
+  "ok": false,
+  "error": {
+    "code": "verification_invalid",
+    "message": "verification candidate is invalid"
+  }
+}
