@@ -155,10 +155,15 @@ func migrateWithMigrations(
 		return result, safePostgresError("acquire migration connection", err)
 	}
 	locked := false
+	reusable := true
 	var lockKey int64
 	defer func() {
 		if !locked {
-			conn.Release()
+			if reusable {
+				conn.Release()
+			} else {
+				discardMigrationConnection(conn)
+			}
 			return
 		}
 
@@ -171,10 +176,7 @@ func migrateWithMigrations(
 			return
 		}
 
-		raw := conn.Hijack()
-		closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = raw.Close(closeCtx)
-		closeCancel()
+		discardMigrationConnection(conn)
 		if err == nil {
 			err = errors.New("postgres migration advisory unlock failed")
 		}
@@ -190,6 +192,10 @@ func migrateWithMigrations(
 
 	lockKey = migrationAdvisoryKey(migrationNamespace, database, schema)
 	if _, lockErr := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, lockKey); lockErr != nil {
+		// The server may have granted the session lock even when cancellation or
+		// transport failure prevents the client from observing success. Never
+		// return an outcome-uncertain advisory-lock session to the pool.
+		reusable = false
 		return result, safePostgresError("acquire migration advisory lock", lockErr)
 	}
 	locked = true
@@ -241,6 +247,13 @@ func migrateWithMigrations(
 		result.Applied++
 	}
 	return result, nil
+}
+
+func discardMigrationConnection(conn *pgxpool.Conn) {
+	raw := conn.Hijack()
+	closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = raw.Close(closeCtx)
 }
 
 func loadAppliedMigrations(ctx context.Context, conn *pgxpool.Conn) (map[int64]string, error) {
