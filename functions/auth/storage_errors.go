@@ -38,6 +38,16 @@ func (*verificationConsumptionPersistenceError) Error() string {
 	return "verification challenge consumption failed"
 }
 
+// VerificationEnrollmentExpiredError reports that a challenge enrolled inside
+// the signup storage transaction reached its canonical TTL before that
+// transaction could commit. The error deliberately carries no provider,
+// challenge, OTP, verifier, target-value, or infrastructure details.
+type VerificationEnrollmentExpiredError struct{}
+
+func (*VerificationEnrollmentExpiredError) Error() string {
+	return "verification challenge expired before signup commit"
+}
+
 func sanitizeIdentityPersistenceError(err error) error {
 	if err == nil {
 		return nil
@@ -132,6 +142,10 @@ func safeSignupTransactionCause(err error) error {
 	var challenge *verificationChallengePersistenceError
 	if errors.As(err, &challenge) {
 		return challenge
+	}
+	var enrollmentExpired *VerificationEnrollmentExpiredError
+	if errors.As(err, &enrollmentExpired) {
+		return enrollmentExpired
 	}
 	return nil
 }
