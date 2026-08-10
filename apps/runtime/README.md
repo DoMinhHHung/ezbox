@@ -1,48 +1,187 @@
 # BeeBox Runtime
 
-This directory contains the Go Runtime implementation. The Runtime consumes the canonical BeeBox contracts under `specs/`; Runtime configuration and Go structs are implementation details, not normative Function/Capability/Manifest definitions.
+This directory contains the Go Runtime implementation. The Runtime consumes the canonical BeeBox contracts under `specs/`; Runtime configuration, provider resolution, and HTTP transport are deployment/runtime concerns rather than Function/Capability/Manifest semantics.
 
-## WHAT and WHERE
+## WHAT, WHERE, and invocation
 
-BeeBox keeps application semantics separate from deployment configuration:
+BeeBox keeps application semantics, deployment configuration, and one execution call separate:
 
 ```text
 source / Canonical Manifest = WHAT
 Runtime YAML + ENV          = WHERE
+beebox.invocation/v1        = one semantic execution call
+HTTP                        = transport binding only
 ```
 
-The Manifest continues to describe function kinds, fields, validation, hashing, verification, and required semantic capabilities. It does not contain PostgreSQL DSNs, Gmail credentials, provider IDs, or provider bindings.
+The Manifest describes function kinds, fields, validation, hashing, verification, and required semantic capabilities. It does not contain PostgreSQL DSNs, Gmail credentials, provider IDs, HTTP listen addresses, or provider bindings.
 
-Runtime deployment configuration is a separate bounded YAML artifact selected with:
+Runtime deployment configuration is selected with environment variables such as:
 
 ```text
 BEEBOX_MANIFEST_PATH=/path/to/beebox.manifest.json
 BEEBOX_RUNTIME_CONFIG_PATH=/path/to/beebox.runtime.yaml
+BEEBOX_RUNTIME_HTTP_ADDR=:8080
 ```
 
-`BEEBOX_MANIFEST_PATH` remains required by the current Runtime binary. `BEEBOX_RUNTIME_CONFIG_PATH` activates provider bootstrap/resolution. Keeping that second path optional currently preserves the pure definition-plane validation/planning surface used by SDK interoperability tests while there is still no public invocation server.
+`BEEBOX_MANIFEST_PATH` remains required by the current Runtime binary.
 
-## Definition plane
+## Definition-only mode
 
-The definition plane remains provider-neutral:
+When `BEEBOX_RUNTIME_HTTP_ADDR` is absent or whitespace, Runtime keeps the existing definition-plane behavior:
 
 ```text
-BEEBOX_MANIFEST_PATH
-        ↓
-bounded Manifest load
-        ↓
-canonical version/schema/semantic validation
-        ↓
-deterministic Runtime Plan
-        ↓
-plan.Function.RequiredCapabilities
+Manifest load + validation
+→ deterministic Runtime Plan
+→ optional Runtime provider bootstrap when BEEBOX_RUNTIME_CONFIG_PATH is present
+→ exit
 ```
 
-A Manifest can therefore be canonical-valid even if one particular deployment has no provider capable of executing it. Provider executability is checked only when Runtime bootstrap is explicitly invoked.
+This mode preserves SDK interoperability and Manifest/planning smoke tests without starting a network server.
+
+A canonical-valid Manifest may still be non-executable for one deployment. Provider executability is checked when Runtime provider bootstrap is requested.
+
+## HTTP execution mode (pre-alpha)
+
+Setting:
+
+```text
+BEEBOX_RUNTIME_HTTP_ADDR=:8080
+```
+
+enables the first production-shaped HTTP transport. In this mode `BEEBOX_RUNTIME_CONFIG_PATH` is mandatory. Runtime does not open the listener until all of these steps succeed:
+
+```text
+load canonical Manifest
+→ validate
+→ build provider-neutral Runtime Plan
+→ load beebox.runtime/v1 WHERE config
+→ resolve and construct providers
+→ build resolved Executor
+→ build one Invocation Handler
+→ bind configured HTTP address
+→ serve
+```
+
+Provider/configuration failures therefore fail startup before the Runtime becomes HTTP-ready. Runtime never starts an invocation server with unresolved providers.
+
+### Public route surface
+
+Current HTTP surface is intentionally small:
+
+```text
+POST /invocations
+GET  /health/live
+GET  /health/ready
+```
+
+There are no `/auth/signup`, `/verify`, or `/functions/{name}` routes. Logical function identity remains inside the exact Invocation Protocol request body, so HTTP cannot introduce a second conflicting function identity.
+
+### Invocation body binding
+
+For `POST /invocations`:
+
+```text
+Content-Type: application/json
+HTTP body = exact beebox.invocation/v1 request JSON
+```
+
+Normal media-type parameters such as `application/json; charset=utf-8` are accepted. Other media types are rejected; there is no content sniffing, gzip request decoding, batching, NDJSON, streaming, or upload behavior.
+
+The HTTP layer does not parse function input, OTP semantics, exact integers, or business errors. It reads at most 1 MiB and passes those exact bytes to the prebuilt `invocation.Handler.HandleJSON(r.Context(), body)`.
+
+This preserves Invocation v1 handling for malformed JSON, exact arbitrary-precision integers, sensitive-field filtering, semantic error mapping, verification lifecycle behavior, and post-commit partial success.
+
+### HTTP status policy
+
+Invocation Protocol v1 is the semantic authority. Every request that is successfully transported into Invocation handling returns:
+
+```text
+HTTP 200
+Content-Type: application/json
+body = exact beebox.invocation/v1 response JSON
+```
+
+This includes both `ok=true` and `ok=false` responses such as:
+
+```text
+invalid_request
+function_not_found
+unsupported_function
+identity_conflict
+verification_invalid
+verification_expired
+verification_exhausted
+verification_consumed
+verification_challenge_not_found
+verification_dispatch_failed
+internal_error
+```
+
+The HTTP binding deliberately does **not** map those codes to 4xx/5xx statuses. In particular, `verification_dispatch_failed` remains HTTP 200 because signup/challenge state is already durable and a generic 5xx retry could repeat a semantic action.
+
+Non-200 statuses are reserved for transport failures before a normal Invocation response exists:
+
+```text
+404 unknown path
+405 wrong method
+413 body larger than 1 MiB
+415 unsupported Content-Type
+500 transport/body/serialization failure
+```
+
+`405` includes the route's `Allow` header. Transport error bodies are small transport-only JSON and do not masquerade as Invocation Protocol responses.
+
+### Health
+
+`GET /health/live` returning 200 means the Runtime HTTP process/server is alive.
+
+`GET /health/ready` returning 200 means the Manifest and Runtime config have been loaded, providers have been resolved/constructed, and the Invocation Handler/server are ready to accept calls. Readiness does **not** mean Gmail was recently authenticated, email delivery is currently working, PostgreSQL was actively probed just now, or migrations were run automatically.
+
+During graceful shutdown the transport marks readiness non-ready before listener shutdown. Liveness can remain 200 during that short drain window.
+
+### Server limits and timeouts
+
+Current pre-alpha defaults are explicit and intentionally conservative:
+
+```text
+max invocation body  = 1 MiB
+ReadHeaderTimeout    = 5s
+ReadTimeout          = 30s
+WriteTimeout         = 2m
+IdleTimeout          = 2m
+MaxHeaderBytes       = 1 MiB
+graceful shutdown    = 30s
+```
+
+`WriteTimeout` is deliberately not tiny because maintained execution may include database work and bounded email submission. These are internal Runtime transport defaults, not a new canonical protocol version axis.
+
+### Request context and retries
+
+The transport passes `r.Context()` directly to the Invocation Handler. Client disconnect/cancellation therefore propagates into maintained execution according to existing transaction and verification durability guarantees.
+
+The HTTP layer performs no automatic retries. One HTTP request causes at most one Invocation execution attempt.
+
+### Graceful shutdown and provider ownership
+
+The Runtime process handles `SIGINT` and `SIGTERM` with the following ordering:
+
+```text
+signal/context cancellation
+→ mark HTTP readiness false
+→ stop accepting new requests
+→ wait up to 30s for in-flight requests
+→ close HTTP server
+→ close Runtime bootstrap/provider resources
+→ exit
+```
+
+PostgreSQL pools therefore remain alive while in-flight requests are draining. Unexpected listener/server failure causes the Runtime process to fail rather than silently remaining alive with a broken transport.
+
+The initial listener is plain HTTP. Production deployments that require TLS are expected to terminate TLS in an external ingress/reverse proxy for now; this PR does not define certificate management, proxy trust, forwarded-header semantics, CORS, or Runtime authentication policy.
 
 ## Runtime config v1
 
-The first pre-alpha WHERE contract is:
+The first pre-alpha WHERE contract remains:
 
 ```text
 beebox.runtime/v1
@@ -72,15 +211,11 @@ bindings:
     beebox.email.sender: gmail-main
 ```
 
-Runtime YAML contains environment-variable references, never the referenced secret values. There is no generic `${ENV}` interpolation in v1.
+Runtime YAML contains environment-variable references, never secret values. The parser is strict and bounded to 1 MiB. This provider configuration remains pre-alpha/internal.
 
-The parser is strict and bounded to 1 MiB. Malformed YAML, unknown fields, duplicate mapping keys, multiple YAML documents, unsupported versions/provider kinds, malformed provider IDs, invalid ENV references, and invalid provider-specific fields fail startup explicitly.
+## Provider resolution and domains
 
-This provider configuration is pre-alpha/internal and may evolve before a compatibility boundary is declared.
-
-## Current provider kinds
-
-Runtime currently constructs only provider kinds that have already been proven by real adapters:
+Current provider capability ownership remains:
 
 ```text
 postgres
@@ -93,46 +228,23 @@ gmail-smtp
   → beebox.email.sender
 ```
 
-Capability ownership is defined by Runtime/adapter code. YAML cannot claim arbitrary additional capabilities for a provider instance.
-
-A provider ID identifies one resolved semantic provider instance. Two functions bound to `postgres-main` reuse one PostgreSQL adapter/pool and therefore share one IdentityStore semantic uniqueness domain. Different PostgreSQL provider IDs represent different resolved IdentityStore domains.
-
-## Resolution
-
-For each capability already present in `plan.Function.RequiredCapabilities`, Runtime resolves configured providers as follows:
+For each already-derived `plan.Function.RequiredCapabilities` entry:
 
 ```text
 0 matching providers  → fail
 1 matching provider   → auto-resolve
->1 matching providers → fail as ambiguous unless explicitly bound
+>1 matching providers → fail unless explicitly bound
 ```
 
-Runtime never chooses by YAML order, alphabetical preference, previous resolution, or function name. Ambiguity errors list provider IDs deterministically.
+For current `beebox.auth.signup`, required transactional storage capabilities must resolve to the same provider instance as `beebox.transaction`; Gmail remains outside that storage transaction.
 
-Explicit bindings are keyed by logical function + semantic capability. A binding must reference an existing planned function, a capability that function actually requires, and a provider kind that really satisfies that capability. Explicit bindings are also valid when auto-resolution would have been unambiguous.
+A configured PostgreSQL provider ID has durable semantic-domain meaning. Two functions bound to the same ID share one IdentityStore uniqueness/verification domain. Different PostgreSQL provider IDs represent separate domains even when they use the same physical database/schema.
 
-The resolver consumes `RequiredCapabilities`; it does not independently re-derive password, verification, or email capability requirements.
+**Renaming a configured PostgreSQL provider ID when existing provider-owned state exists is therefore not guaranteed to be a cosmetic configuration rename.** No provider-domain rename/migration tooling is implemented here.
 
-## Transaction co-location
+## Secrets and provider lifecycle
 
-For current maintained `beebox.auth.signup`, if `beebox.transaction` is required, every transactional storage capability required by that function must resolve to the same provider instance:
-
-```text
-beebox.store.identity
-beebox.store.credential   (when required)
-beebox.store.verification (when required)
-beebox.transaction
-        ↓
-same provider ID
-```
-
-A split such as Identity on `postgres-a` and Transaction on `postgres-b` fails bootstrap. Runtime does not compose distributed transactions or implement two-phase commit.
-
-`beebox.email.sender` is deliberately outside this transaction cohort. The maintained flow remains storage commit first, then EmailSender submission.
-
-## Secrets
-
-Provider/runtime secret material is loaded from explicit ENV references at bootstrap time:
+Provider/runtime secret material remains ENV-only:
 
 ```text
 PostgreSQL DSN      ← dsnEnv
@@ -141,61 +253,31 @@ Gmail App Password  ← appPasswordEnv
 verification key    ← runtime.verificationKeyEnv
 ```
 
-Missing referenced ENV values fail safely and errors identify only the ENV variable name, not its value.
+For current `email_otp`, the verification-key value must be standard base64 and decode to at least 32 bytes. Secrets are not copied into Manifest/Plan/Invocation documents or HTTP logs.
 
-For current `email_otp`, the verification-key ENV value must be standard base64 and decode to at least 32 bytes. Invalid base64 is not treated as raw text, short values are not padded/hashed/truncated, and the key is not copied into the Manifest or Runtime Plan. A plan with no `email_otp` function does not require the verification key.
+Provider construction remains finite and explicit. PostgreSQL pools live for the resolved Runtime bootstrap lifetime and are closed after HTTP graceful shutdown. Gmail construction performs no live SMTP send/authentication probe at bootstrap.
 
-## Provider construction and lifecycle
+Runtime provider bootstrap **does not run PostgreSQL migrations**. HTTP mode does not change that invariant. Deployment/test schema preparation remains explicit and separate.
 
-Provider construction is intentionally finite and explicit:
+## Logging boundary
 
-```text
-postgres   → pgxpool → adapters/postgres
-gmail-smtp → adapters/gmail
-```
+The Runtime does not log raw Invocation request or response bodies. Those bodies may contain passwords, OTP candidates, email addresses, challenge IDs, or arbitrary sensitive developer fields. Startup logging remains structural and may include the configured/bound listen address, function count, config version, and provider count; it must not dump Runtime YAML, ENV secret values, or provider credentials.
 
-Each configured provider ID is constructed once and reused by every function/capability bound to that ID. PostgreSQL pools live for the resolved Runtime bootstrap lifetime and are closed when that bootstrap is closed. If later provider construction fails, already-created resources are cleaned up before bootstrap returns an error.
+## Still out of scope
 
-Runtime provider bootstrap **does not run PostgreSQL migrations**. Migration ordering, locking, rollback, and production approval are separate operational concerns. Integration tests explicitly prepare isolated schemas before exercising resolved execution.
+The Runtime HTTP slice does not add:
 
-Runtime also does not perform a Gmail network/authentication health check at bootstrap. Gmail SMTP authentication remains part of actual EmailSender submission.
-
-## Execution wiring
-
-The in-process Executor now supports function-specific auth dependencies:
-
-```text
-signupCustomer
-  → postgres-customer
-  → gmail-main
-
-signupAdmin
-  → postgres-admin
-  → gmail-main
-```
-
-`Execute(ctx, functionName, ...)` and `VerifyEmailOTP(ctx, functionName, ...)` both select the dependency set resolved for that same logical function. Resolved provider IDs remain separate Runtime state and are not added to the canonical Plan.
-
-Maintained auth behavior remains unchanged: password hashing/OTP generation/verifier derivation are maintained function semantics; PostgreSQL supplies semantic storage; Gmail supplies EmailSender; email submission remains post-commit.
-
-## Current process lifecycle
-
-There is still no public invocation transport. The Runtime process validates/plans the Manifest and, when `BEEBOX_RUNTIME_CONFIG_PATH` is supplied, validates Runtime YAML, resolves/constructs providers, verifies bootstrap correctness, then exits and closes resources. This deliberately avoids inventing a fake forever loop before HTTP/gRPC/public invocation semantics exist.
-
-Pure Manifest validation/planning and Node SDK → Go Runtime smoke tests do not need provider configuration. Provider bootstrap tests invoke the deployment layer explicitly.
-
-## Not implemented yet
-
-The Runtime does **not** yet implement:
-
-- public HTTP/gRPC invocation or verification transport;
+- HTTP business-error status mappings;
+- API keys, bearer auth, JWT, sessions, signin, logout, or reset flows;
+- CORS, proxy trust, forwarded-IP semantics, or rate limiting;
+- SDK Runtime clients;
+- request IDs or idempotency keys;
+- retries, outbox, worker, DLQ, batching, streaming, or async handles;
+- TLS certificate management;
+- gRPC/protobuf/WebSocket transport;
+- OpenAPI generation;
 - provider hot reload or remote configuration fetch;
 - Redis, MySQL, generic SMTP, Resend, SendGrid, or EntityStore providers;
 - distributed transactions;
-- automatic PostgreSQL migrations on startup;
-- provider health-monitoring framework;
-- resend/retry/outbox/worker/DLQ behavior;
-- provider plugin SDK/dynamic loading;
-- BeeBox Cloud lookups, entitlement checks, or license-server dependencies in self-hosted startup/request paths.
-
-The current provider-resolution surface is an internal pre-alpha vertical slice intended to feed the next Runtime invocation-transport work.
+- automatic PostgreSQL migrations;
+- BeeBox Cloud/account/registry/entitlement/license calls in self-hosted startup or request paths.
