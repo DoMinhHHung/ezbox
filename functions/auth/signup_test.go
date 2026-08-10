@@ -483,13 +483,13 @@ type storedCredential struct {
 
 type fakeBackend struct {
 	mu                  sync.Mutex
-	identities           []Identity
-	credentials          []storedCredential
-	unique               map[string]IdentityRef
-	nextRef              int
-	transactionCalls     int
-	commits              int
-	failCredential       error
+	identities          []Identity
+	credentials         []storedCredential
+	unique              map[string]IdentityRef
+	nextRef             int
+	transactionCalls    int
+	commits             int
+	failCredential      error
 	cancelAfterIdentity context.CancelFunc
 }
 
