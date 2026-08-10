@@ -249,7 +249,7 @@ func (s *transactionStore) CreateVerificationChallenge(
 			target_field,
 			target_value,
 			verifier,
-			durable_created_at,
+			created_at,
 			enrollment_xid,
 			ttl_seconds,
 			max_attempts,
@@ -317,7 +317,7 @@ func (a *Adapter) ApplyVerificationAttempt(
 			target_value,
 			verifier,
 			COALESCE(
-				durable_created_at,
+				created_at,
 				CASE
 					WHEN pg_xact_status(enrollment_xid) = 'committed'
 					THEN pg_xact_commit_timestamp(enrollment_xid::xid)
@@ -325,7 +325,7 @@ func (a *Adapter) ApplyVerificationAttempt(
 				clock_timestamp()
 			),
 			COALESCE(
-				durable_created_at,
+				created_at,
 				CASE
 					WHEN pg_xact_status(enrollment_xid) = 'committed'
 					THEN pg_xact_commit_timestamp(enrollment_xid::xid)
@@ -417,7 +417,7 @@ func (a *Adapter) ApplyVerificationAttempt(
 		if _, err := tx.Exec(ctx, `
 			UPDATE beebox_auth_verification_challenges
 			SET consumed_at = clock_timestamp(),
-				durable_created_at = COALESCE(durable_created_at, $3)
+				created_at = COALESCE(created_at, $3)
 			WHERE function_name = $1
 			  AND challenge_id = $2`,
 			attempt.Function,
@@ -456,7 +456,7 @@ func (a *Adapter) ApplyVerificationAttempt(
 	if _, err := tx.Exec(ctx, `
 		UPDATE beebox_auth_verification_challenges
 		SET failed_attempts = $3,
-			durable_created_at = COALESCE(durable_created_at, $4)
+			created_at = COALESCE(created_at, $4)
 		WHERE function_name = $1
 		  AND challenge_id = $2`,
 		attempt.Function,
