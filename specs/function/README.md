@@ -308,6 +308,10 @@ Regardless of selected hashing strategy:
 
 Password validation and hashing are separate semantics. Hashing belongs to Runtime/function behavior, not SDK implementation. Hash bytes are intentionally nondeterministic where algorithms use salts; semantic determinism concerns the selected algorithm and invariants, not byte-identical password hashes.
 
+### Textual length validation
+
+For textual fields, `validation.minLength` and `validation.maxLength` count Unicode code points in the caller-provided textual input. They do not count encoded bytes, UTF-16 code units, or locale-dependent grapheme clusters. For example, `"a"`, `"é"`, and `"😀"` each have BeeBox textual length 1, while `"a😀b"` has BeeBox textual length 3.
+
 ### Enum
 
 An enum separates allowed values from its optional explicit default:
