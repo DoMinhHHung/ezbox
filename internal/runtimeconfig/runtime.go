@@ -176,7 +176,7 @@ func validateRuntimeConfig(config RuntimeConfig) error {
 		sort.Strings(capabilities)
 		for _, capability := range capabilities {
 			if strings.TrimSpace(capability) != capability || capability == "" {
-				return fmt.Errorf("binding function %q has invalid capability id %q", functionName)
+				return fmt.Errorf("binding function %q has invalid capability id %q", functionName, capability)
 			}
 			providerID := capabilityBindings[capability]
 			if err := validateRuntimeIdentifier(providerID); err != nil {
