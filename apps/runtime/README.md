@@ -144,16 +144,17 @@ During graceful shutdown the transport marks readiness non-ready before listener
 Current pre-alpha defaults are explicit and intentionally conservative:
 
 ```text
-max invocation body  = 1 MiB
-ReadHeaderTimeout    = 5s
-ReadTimeout          = 30s
-WriteTimeout         = 2m
-IdleTimeout          = 2m
-MaxHeaderBytes       = 1 MiB
-graceful shutdown    = 30s
+max invocation body       = 1 MiB
+ReadHeaderTimeout         = 5s
+ReadTimeout               = 30s
+server WriteTimeout       = disabled (0)
+response write deadline   = 30s, starting immediately before response write
+IdleTimeout               = 2m
+MaxHeaderBytes            = 1 MiB
+graceful shutdown         = 30s
 ```
 
-`WriteTimeout` is deliberately not tiny because maintained execution may include database work and bounded email submission. These are internal Runtime transport defaults, not a new canonical protocol version axis.
+The server-level `WriteTimeout` is deliberately disabled because Go starts that deadline from request-header handling, so maintained execution would otherwise consume the same budget. A bounded 30s response-write deadline is established only after BeeBox has finished Invocation handling and is ready to write the semantic response. This keeps transport writes bounded without allowing PostgreSQL work or a currently valid Gmail submission of up to two minutes to expire the HTTP response budget before serialization starts. These are internal Runtime transport defaults, not a new canonical protocol version axis.
 
 ### Request context and retries
 
