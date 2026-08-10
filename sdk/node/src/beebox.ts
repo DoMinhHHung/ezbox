@@ -54,7 +54,7 @@ function deriveRequirements(definition: CanonicalFunctionDefinition): readonly C
       if (definition.verification !== undefined) {
         requirements.push("beebox.store.verification", "beebox.email.sender");
       }
-      if (hasPassword) {
+      if (hasPassword || definition.verification !== undefined) {
         requirements.push("beebox.transaction");
       }
       return deepFreeze(requirements);
