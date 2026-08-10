@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
 
+	"github.com/DoMinhHHung/beebox/apps/runtime/internal/bootstrap"
 	"github.com/DoMinhHHung/beebox/apps/runtime/internal/config"
 	"github.com/DoMinhHHung/beebox/apps/runtime/internal/manifest"
 	"github.com/DoMinhHHung/beebox/apps/runtime/internal/plan"
@@ -35,7 +37,24 @@ func run() error {
 
 	executionPlan := plan.Build(canonicalManifest)
 	slog.Info("Canonical Manifest loaded and validated", "functions", len(executionPlan.Functions))
-	slog.Info("BeeBox Runtime definition plane ready", "functions", len(executionPlan.Functions))
 
+	if cfg.RuntimeConfigPath != "" {
+		runtimeConfig, err := config.LoadRuntime(cfg.RuntimeConfigPath)
+		if err != nil {
+			return err
+		}
+		resolved, err := bootstrap.Build(context.Background(), executionPlan, runtimeConfig)
+		if err != nil {
+			return fmt.Errorf("resolve Runtime providers: %w", err)
+		}
+		defer resolved.Close()
+		slog.Info(
+			"Runtime provider resolution ready",
+			"configVersion", runtimeConfig.ConfigVersion,
+			"providers", len(runtimeConfig.Providers),
+		)
+	}
+
+	slog.Info("BeeBox Runtime definition plane ready", "functions", len(executionPlan.Functions))
 	return nil
 }
