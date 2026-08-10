@@ -26,6 +26,7 @@ type smtpTestOptions struct {
 	dropBeforeDataAcceptance bool
 	closeAfterDataAcceptance bool
 	stallQuit                bool
+	commitVisible            func() bool
 }
 
 type smtpTestServer struct {
@@ -34,14 +35,15 @@ type smtpTestServer struct {
 	roots     *x509.CertPool
 	options   smtpTestOptions
 
-	mu                sync.Mutex
-	connections       int
-	authBeforeTLS     bool
-	authAccount       string
-	authPassword      string
-	envelopeSender    string
-	envelopeRecipient string
-	message           []byte
+	mu                        sync.Mutex
+	connections               int
+	authBeforeTLS             bool
+	storageCommittedBeforeAuth bool
+	authAccount               string
+	authPassword              string
+	envelopeSender            string
+	envelopeRecipient         string
+	message                   []byte
 
 	accepted     chan struct{}
 	acceptedOnce sync.Once
@@ -157,7 +159,12 @@ func (s *smtpTestServer) handle(initial net.Conn) {
 				continue
 			}
 			account, password := decodePlainAuth(command)
+			committed := false
+			if s.options.commitVisible != nil {
+				committed = s.options.commitVisible()
+			}
 			s.mu.Lock()
+			s.storageCommittedBeforeAuth = committed
 			s.authAccount = account
 			s.authPassword = password
 			s.mu.Unlock()
@@ -289,24 +296,26 @@ func (s *smtpTestServer) snapshot() smtpTestSnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return smtpTestSnapshot{
-		connections:       s.connections,
-		authBeforeTLS:     s.authBeforeTLS,
-		authAccount:       s.authAccount,
-		authPassword:      s.authPassword,
-		envelopeSender:    s.envelopeSender,
-		envelopeRecipient: s.envelopeRecipient,
-		message:           append([]byte(nil), s.message...),
+		connections:                s.connections,
+		authBeforeTLS:              s.authBeforeTLS,
+		storageCommittedBeforeAuth: s.storageCommittedBeforeAuth,
+		authAccount:                s.authAccount,
+		authPassword:               s.authPassword,
+		envelopeSender:             s.envelopeSender,
+		envelopeRecipient:          s.envelopeRecipient,
+		message:                    append([]byte(nil), s.message...),
 	}
 }
 
 type smtpTestSnapshot struct {
-	connections       int
-	authBeforeTLS     bool
-	authAccount       string
-	authPassword      string
-	envelopeSender    string
-	envelopeRecipient string
-	message           []byte
+	connections                int
+	authBeforeTLS              bool
+	storageCommittedBeforeAuth bool
+	authAccount                string
+	authPassword               string
+	envelopeSender             string
+	envelopeRecipient          string
+	message                    []byte
 }
 
 func newSMTPTestTLS(t *testing.T) (*tls.Config, *x509.CertPool) {
