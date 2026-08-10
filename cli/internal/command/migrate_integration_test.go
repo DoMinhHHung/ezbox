@@ -98,6 +98,44 @@ providers:
 	}
 }
 
+func TestPostgresIntegrationCLIConnectionFailureDoesNotLeakPassword(t *testing.T) {
+	const secret = "SECRET-POSTGRES-PASSWORD"
+	baseDSN := os.Getenv(cliPostgresIntegrationDSNEnv)
+	if baseDSN == "" {
+		t.Skipf("%s is not configured", cliPostgresIntegrationDSNEnv)
+	}
+	parsed, err := url.Parse(baseDSN)
+	if err != nil {
+		t.Fatalf("parse integration PostgreSQL DSN: %v", err)
+	}
+	username := ""
+	if parsed.User != nil {
+		username = parsed.User.Username()
+	}
+	if username == "" {
+		t.Fatal("integration PostgreSQL DSN does not contain a username")
+	}
+	parsed.User = url.UserPassword(username, secret)
+	badDSN := parsed.String()
+	t.Setenv("BEEBOX_CLI_BAD_PASSWORD_DSN", badDSN)
+
+	configPath := writeCLIIntegrationRuntimeConfig(t, `
+configVersion: beebox.runtime/v1
+providers:
+  postgres-main:
+    kind: postgres
+    dsnEnv: BEEBOX_CLI_BAD_PASSWORD_DSN
+`)
+	var stdout, stderr bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	code := Run(ctx, []string{"migrate", "--runtime-config", configPath}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatal("migration unexpectedly connected with the sentinel wrong password")
+	}
+	assertOutputOmitsSecrets(t, stdout.String()+stderr.String(), secret, badDSN)
+}
+
 func runCLIForIntegration(t *testing.T, configPath, provider string) (string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
