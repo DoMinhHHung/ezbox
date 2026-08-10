@@ -21,11 +21,11 @@ import (
 )
 
 const (
-	gmailSMTPServer     = "smtp.gmail.com"
-	gmailSMTPAddress    = gmailSMTPServer + ":587"
-	maxSubmitTimeout    = 2 * time.Minute
-	cleanupTimeout      = 250 * time.Millisecond
-	minimumTLSVersion   = tls.VersionTLS12
+	gmailSMTPServer   = "smtp.gmail.com"
+	gmailSMTPAddress  = gmailSMTPServer + ":587"
+	maxSubmitTimeout  = 2 * time.Minute
+	cleanupTimeout    = 250 * time.Millisecond
+	minimumTLSVersion = tls.VersionTLS12
 )
 
 // Config is the minimum internal Gmail SMTP provider configuration. It is
@@ -43,10 +43,12 @@ type Adapter struct {
 	appPassword string
 	timeout     time.Duration
 
-	// transportAddress and rootCAs are deliberately unexported test seams. The
-	// production constructor always uses smtp.gmail.com:587 and platform trust.
+	// transportAddress, rootCAs, and afterDataAccepted are deliberately
+	// unexported test seams. The production constructor always uses
+	// smtp.gmail.com:587, platform trust, and no acceptance callback.
 	transportAddress string
 	rootCAs          *x509.CertPool
+	afterDataAccepted func()
 }
 
 var _ auth.EmailSender = (*Adapter)(nil)
@@ -155,6 +157,9 @@ func (a *Adapter) Submit(ctx context.Context, message auth.EmailMessage) error {
 	// DATA acceptance is the capability success boundary. Stop cancellation from
 	// tearing down the accepted session before best-effort cleanup, and never
 	// check ctx/sessionCtx again when deciding the result.
+	if a.afterDataAccepted != nil {
+		a.afterDataAccepted()
+	}
 	stopCancellationWatch()
 	_ = conn.SetDeadline(time.Now().Add(cleanupTimeout))
 	_ = client.Quit()
