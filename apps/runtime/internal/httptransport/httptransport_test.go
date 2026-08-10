@@ -279,7 +279,7 @@ func doRequest(t *testing.T, method, url, contentType, body string) *http.Respon
 }
 
 func readBody(t *testing.T, response *http.Response) []byte {
-	t.Helper()
+	 t.Helper()
 	defer func() { _ = response.Body.Close() }()
 	body, err := io.ReadAll(response.Body)
 	if err != nil {
@@ -312,9 +312,9 @@ func basicSignupFunction(name string, fields []manifest.Field) plan.Function {
 func verifiedSignupFunction(name string) plan.Function {
 	verification := &manifest.Verification{Method: "email_otp", Field: "email", TTLSeconds: manifest.CanonicalInteger("600"), MaxAttempts: manifest.CanonicalInteger("5")}
 	return plan.Function{
-		Name:                 name,
-		Kind:                 "beebox.auth.signup",
-		FunctionSpecVersion:  manifest.FunctionVersionV1,
+		Name:                name,
+		Kind:                "beebox.auth.signup",
+		FunctionSpecVersion: manifest.FunctionVersionV1,
 		Fields: []manifest.Field{
 			generatedIDField(),
 			{Name: "email", Type: "email", Required: true, Unique: true, Sensitive: true},
