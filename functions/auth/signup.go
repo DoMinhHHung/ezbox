@@ -79,6 +79,7 @@ type Dependencies struct {
 	Identities      IdentityStore
 	Transactions    TransactionManager
 	Emails          EmailSender
+	Verifications   VerificationStore
 	VerificationKey []byte
 }
 
