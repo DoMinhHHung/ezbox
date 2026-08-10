@@ -222,6 +222,9 @@ func safeOperationError(ctx, sessionCtx context.Context, fallback string) error 
 	if err := sessionCtx.Err(); err != nil {
 		return err
 	}
+	if deadline, ok := sessionCtx.Deadline(); ok && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
 	return errors.New(fallback)
 }
 
