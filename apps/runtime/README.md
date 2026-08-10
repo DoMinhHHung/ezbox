@@ -31,7 +31,7 @@ deterministic in-memory execution plan
 definition-plane ready
 ```
 
-The first execution-plane slices now exist in-process for planned `beebox.auth.signup` functions both without verification and with current `email_otp` challenge issuance:
+The first execution-plane slices now exist in-process for planned `beebox.auth.signup` functions without verification and with current `email_otp` issuance/consumption:
 
 ```text
 validated Runtime plan
@@ -40,20 +40,26 @@ validated Runtime plan
 logical function dispatch
         |
         v
-maintained functions/auth signup execution
+maintained functions/auth execution
         |
-        +-- no verification
+        +-- no verification signup
         |     `-- identity / credential persistence
         |
-        `-- email_otp issuance
-              `-- secure OTP + keyed verifier
-              `-- identity / credential / challenge transaction
-              `-- post-commit EmailSender submission
+        +-- email_otp issuance
+        |     `-- secure OTP + keyed verifier
+        |     `-- identity / credential / challenge transaction
+        |     `-- post-commit EmailSender submission
+        |
+        `-- email_otp consumption
+              `-- atomic VerificationStore lifecycle transition
+              `-- HMAC verifier derivation + constant-time compare
+              `-- invalid / expired / exhausted / consumed outcomes
+              `-- durable BeeBox-owned verification completion
 ```
 
 The Runtime binary still only validates and plans the Manifest, reports success, and exits with status 0. There is no public function request server, HTTP/gRPC invocation protocol, provider resolver, or fake forever loop. Tests invoke the execution boundary directly in-process.
 
-`email_otp` execution is issuance-only. The Runtime can create the durable challenge state and submit the verification email through an injected semantic EmailSender boundary, but it does not yet verify/consume OTPs, count failed attempts, mark targets verified, resend, or expose a public verification endpoint.
+`email_otp` execution now covers challenge issuance and challenge consumption in-process. Consumption enforces the canonical one-time lifecycle through an injected semantic VerificationStore boundary, including failed-attempt budgeting, expiry, replay prevention, and durable BeeBox-owned verification completion. It still does not expose a public verification endpoint, resend behavior, or real provider implementation.
 
 Startup failure exits non-zero before the Runtime is considered ready.
 
@@ -67,7 +73,7 @@ BEEBOX_MANIFEST_PATH=/path/to/beebox.manifest.json
 
 The Manifest remains canonical WHAT. Infrastructure configuration, credentials, provider hosts, database URLs, Redis configuration, email provider configuration, and future runtime settings remain outside the Manifest.
 
-The current in-process verified-signup execution tests inject verifier key material and semantic storage/email test doubles directly. No Gmail/SMTP/Resend/provider configuration or verifier-secret ENV/YAML surface is introduced by this slice.
+The current in-process verified-signup execution tests inject verifier key material and semantic storage/email/verification test doubles directly. No Gmail/SMTP/Resend/provider configuration or verifier-secret ENV/YAML surface is introduced by these slices.
 
 Example:
 
@@ -134,13 +140,13 @@ The in-process execution compiler consumes this already validated plan. It does 
 
 ## Maintained `auth.signup` execution core
 
-The maintained function slice supports valid `beebox.auth.signup` definitions with no verification and current `email_otp` issuance. It enforces required/optional input, explicit defaults, generated-field caller exclusion, unknown-field rejection, basic semantic runtime types, enum membership, and declared `minLength`/`maxLength` before persistence.
+The maintained function slice supports valid `beebox.auth.signup` definitions with no verification and current `email_otp` issuance/consumption. Signup execution enforces required/optional input, explicit defaults, generated-field caller exclusion, unknown-field rejection, basic semantic runtime types, enum membership, and declared `minLength`/`maxLength` before persistence.
 
 BeeBox executes the currently declared ID strategies (`uuidv7`, `uuidv4`, `ulid`) and password-hash families (`argon2id`, `bcrypt`, `scrypt`) exactly, with no fallback. Password hashing is maintained function behavior: identity persistence never receives plaintext passwords, and credential persistence receives only derived credential material.
 
 No-verification password signup enrolls identity creation plus credential persistence in one semantic transaction boundary. No-verification passwordless signup does not invent a Credential Store or Transaction requirement and uses only identity persistence.
 
-For `email_otp`, maintained execution uses a six-digit decimal OTP generated from `crypto/rand`, a cryptographically random opaque challenge ID, and HMAC-SHA-256 verifier material keyed by injected Runtime secret material. Plaintext OTP is transient only for email construction: it is not stored in the verification challenge, returned in execution output, or included in normal errors/logging.
+For `email_otp`, maintained issuance uses a six-digit decimal OTP generated from `crypto/rand`, a cryptographically random opaque challenge ID, and HMAC-SHA-256 verifier material keyed by injected Runtime secret material. Plaintext OTP is transient only for email construction: it is not stored in the verification challenge, returned in execution output, or included in normal errors/logging.
 
 Verified signup always uses the semantic transaction required by the canonical plan:
 
@@ -154,6 +160,10 @@ Identity
 
 Passwordless verified signup therefore still commits Identity + Verification Challenge atomically and does not invent a credential. EmailSender is outside the transaction. A post-commit dispatch failure returns a distinct internal error and does not claim that committed signup/challenge state rolled back.
 
+For consumption, Runtime passes only logical function identity, opaque challenge identity, and candidate OTP into maintained auth behavior. VerificationStore owns one atomic semantic lifecycle transition over expiry, failed-attempt accounting, one-time consume, replay prevention, and durable verification completion. Maintained Go reuses the issuance HMAC construction and `hmac.Equal`; plaintext candidate OTP is never a durable store field. Provider-specific locks, SQL transactions, Redis scripts, CAS, TTL commands, or key layouts are not exposed by the semantic port.
+
+Successful verification records BeeBox-owned verification completion for the bound identity subject/target. It does not infer or mutate developer fields such as `status`, `state`, `active`, `verified`, or `emailVerified`.
+
 The semantic storage and EmailSender interfaces under `functions/auth` are initial implementation ports, not a stable public provider SDK. No SQL, PostgreSQL, Redis, SMTP, Gmail, provider selection, or infrastructure configuration is encoded in them.
 
 ## Not implemented yet
@@ -161,10 +171,9 @@ The semantic storage and EmailSender interfaces under `functions/auth` are initi
 The Runtime does **not** yet implement:
 
 - public request dispatch or an HTTP/gRPC invocation API;
-- OTP verification/consumption, attempt accounting, expiry enforcement execution, replay handling, or durable verified-state completion;
 - resend/retry/outbox/idempotency frameworks;
 - Gmail SMTP, generic SMTP, Resend, SendGrid, or other real EmailSender adapters;
-- PostgreSQL, Redis, or other real storage/provider adapters;
+- PostgreSQL, Redis, or other real storage/provider adapters backing the verification lifecycle;
 - provider selection/resolution;
 - CRUD business execution;
 - signin, password reset, sessions, or JWT behavior;
@@ -173,4 +182,4 @@ The Runtime does **not** yet implement:
 - BeeBox Cloud, Account, Registry, Entitlement, or Billing dependencies;
 - commercial gating or license-server checks.
 
-The current signup execution core is an architecture/proof vertical slice, not production-ready or externally deployable authentication yet.
+The current signup/verification execution core is an architecture/proof vertical slice, not production-ready or externally deployable authentication yet.
