@@ -46,7 +46,9 @@ class EmailOTPDeclaration implements VerificationDeclaration {
       readonly ttl: string;
       readonly maxAttempts: IntegerInput;
     },
-  ) {}
+  ) {
+    deepFreeze(this);
+  }
 
   toCanonical(context: BuildContext): CanonicalVerification {
     const ttlSeconds = parseDurationSeconds(this.options.ttl, context.functionName);
@@ -65,6 +67,8 @@ class EmailOTPDeclaration implements VerificationDeclaration {
     });
   }
 }
+
+Object.freeze(EmailOTPDeclaration.prototype);
 
 function validateVerificationField(name: string): void {
   if (typeof name !== "string") {
