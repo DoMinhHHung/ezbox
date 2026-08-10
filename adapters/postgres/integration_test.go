@@ -261,7 +261,7 @@ func assertPostgresCounts(
 			t.Fatalf("count PostgreSQL %s: %v", query.name, err)
 		}
 		if got != query.want {
-			t.Fatalf("PostgreSQL %s count = %d, want %d", query.name, query.want)
+			t.Fatalf("PostgreSQL %s count = %d, want %d", query.name, got, query.want)
 		}
 	}
 }
