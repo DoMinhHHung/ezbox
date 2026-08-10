@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	emailOTPDigits          = 6
+	emailOTPDigits                 = 6
 	verificationChallengeIDBytes = 32
 	verificationKeyMinBytes       = 32
 )
@@ -228,4 +228,16 @@ func writeVerifierPart(mac hash.Hash, value string) {
 	binary.BigEndian.PutUint64(length[:], uint64(len(value)))
 	_, _ = mac.Write(length[:])
 	_, _ = mac.Write([]byte(value))
+}
+
+func cloneVerificationChallenge(source VerificationChallenge) VerificationChallenge {
+	clone := source
+	clone.Verifier = append([]byte(nil), source.Verifier...)
+	if source.TTLSeconds != nil {
+		clone.TTLSeconds = new(big.Int).Set(source.TTLSeconds)
+	}
+	if source.MaxAttempts != nil {
+		clone.MaxAttempts = new(big.Int).Set(source.MaxAttempts)
+	}
+	return clone
 }
