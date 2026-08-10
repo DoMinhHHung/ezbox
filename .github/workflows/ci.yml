@@ -95,6 +95,7 @@ jobs:
           POSTGRES_USER: beebox_test
           POSTGRES_PASSWORD: beebox_test
           POSTGRES_DB: beebox_test
+          POSTGRES_INITDB_ARGS: "-c track_commit_timestamp=on"
         ports:
           - 5432:5432
         options: >-
