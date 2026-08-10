@@ -253,6 +253,7 @@ class RuntimeClientImpl implements RuntimeClient {
           "Content-Type": "application/json",
         },
         body,
+        redirect: "manual",
         ...(signal === undefined ? {} : { signal }),
       });
     } catch {
