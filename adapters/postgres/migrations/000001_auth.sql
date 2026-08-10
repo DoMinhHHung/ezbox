@@ -5,6 +5,7 @@ CREATE TABLE beebox_auth_identities (
 );
 
 CREATE TABLE beebox_auth_identity_unique_values (
+    provider_domain text NOT NULL,
     identity_ref uuid NOT NULL REFERENCES beebox_auth_identities(identity_ref) ON DELETE CASCADE,
     field_name text NOT NULL,
     value_type text NOT NULL CHECK (value_type IN ('string', 'boolean', 'integer')),
@@ -14,7 +15,7 @@ CREATE TABLE beebox_auth_identity_unique_values (
 );
 
 CREATE INDEX beebox_auth_identity_unique_lock_idx
-    ON beebox_auth_identity_unique_values(lock_key_high, lock_key_low);
+    ON beebox_auth_identity_unique_values(provider_domain, lock_key_high, lock_key_low);
 
 CREATE INDEX beebox_auth_identity_unique_identity_idx
     ON beebox_auth_identity_unique_values(identity_ref);
@@ -28,6 +29,7 @@ CREATE TABLE beebox_auth_credentials (
 );
 
 CREATE TABLE beebox_auth_verification_challenges (
+    provider_domain text NOT NULL,
     function_name text NOT NULL,
     challenge_id text NOT NULL,
     identity_ref uuid NOT NULL REFERENCES beebox_auth_identities(identity_ref) ON DELETE CASCADE,
@@ -39,18 +41,19 @@ CREATE TABLE beebox_auth_verification_challenges (
     max_attempts text NOT NULL CHECK (max_attempts ~ '^[1-9][0-9]*$'),
     failed_attempts text NOT NULL CHECK (failed_attempts ~ '^[0-9]+$'),
     consumed_at timestamptz,
-    PRIMARY KEY (function_name, challenge_id)
+    PRIMARY KEY (provider_domain, function_name, challenge_id)
 );
 
 CREATE TABLE beebox_auth_verification_completions (
+    provider_domain text NOT NULL,
     function_name text NOT NULL,
     challenge_id text NOT NULL,
     identity_ref uuid NOT NULL REFERENCES beebox_auth_identities(identity_ref) ON DELETE CASCADE,
     target_field text NOT NULL,
     target_value text NOT NULL,
     completed_at timestamptz NOT NULL,
-    PRIMARY KEY (function_name, challenge_id),
-    FOREIGN KEY (function_name, challenge_id)
-        REFERENCES beebox_auth_verification_challenges(function_name, challenge_id)
+    PRIMARY KEY (provider_domain, function_name, challenge_id),
+    FOREIGN KEY (provider_domain, function_name, challenge_id)
+        REFERENCES beebox_auth_verification_challenges(provider_domain, function_name, challenge_id)
         ON DELETE CASCADE
 );
