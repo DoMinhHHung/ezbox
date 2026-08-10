@@ -4,7 +4,7 @@ This directory contains the Go Runtime implementation. The Runtime is a consumer
 
 ## Current lifecycle
 
-The minimal Runtime currently implements the definition-plane startup path only:
+The Runtime definition plane currently implements:
 
 ```text
 BEEBOX_MANIFEST_PATH
@@ -31,7 +31,24 @@ deterministic in-memory execution plan
 definition-plane ready
 ```
 
-There is no function request server or maintained function executor yet. For that reason the binary validates and plans the Manifest, reports success, and exits with status 0. It does not create an HTTP listener or a fake forever loop merely to remain alive.
+The first execution-plane slice now exists in-process for planned `beebox.auth.signup` functions **without verification**:
+
+```text
+validated Runtime plan
+        |
+        v
+logical function dispatch
+        |
+        v
+maintained functions/auth signup execution
+        |
+        v
+provider-neutral semantic identity / credential transaction ports
+```
+
+The Runtime binary still only validates and plans the Manifest, reports success, and exits with status 0. There is no public function request server, HTTP/gRPC invocation protocol, provider resolver, or fake forever loop. Tests invoke the new execution boundary directly in-process.
+
+A valid planned signup containing `email_otp` verification remains accepted by the definition plane but is rejected explicitly by the execution layer as unsupported; verification is never silently dropped.
 
 Startup failure exits non-zero before the Runtime is considered ready.
 
@@ -106,20 +123,31 @@ For each function it retains:
 
 For deterministic internal iteration, the plan sorts functions by logical name, fields by field name, required capabilities by capability identity, and enum values lexically. Those normalizations do not add semantic ordering to the canonical contract; they only remove incidental input ordering from Runtime behavior.
 
-Provider resolution stops after required capabilities are retained in the plan. This PR does not map `beebox.store.identity` to PostgreSQL, verification state to Redis, or email semantics to any provider.
+The in-process execution compiler consumes this already validated plan. It does not add another function-to-capability derivation engine; transaction participation is taken from the planned `beebox.transaction` requirement.
+
+## Maintained `auth.signup` execution core
+
+The current maintained function slice supports valid `beebox.auth.signup` definitions without verification. It enforces required/optional input, explicit defaults, generated-field caller exclusion, unknown-field rejection, basic semantic runtime types, enum membership, and declared `minLength`/`maxLength` before persistence.
+
+BeeBox executes the currently declared ID strategies (`uuidv7`, `uuidv4`, `ulid`) and password-hash families (`argon2id`, `bcrypt`, `scrypt`) exactly, with no fallback. Password hashing is maintained function behavior: identity persistence never receives plaintext passwords, and credential persistence receives only derived credential material.
+
+Password-based signup enrolls identity creation plus credential persistence in one semantic transaction boundary. Passwordless signup does not invent a Credential Store or Transaction requirement and uses only identity persistence.
+
+The semantic storage interfaces under `functions/auth` are initial implementation ports, not a stable public provider SDK. No SQL, PostgreSQL, Redis, provider selection, or infrastructure configuration is encoded in them.
 
 ## Not implemented yet
 
-The minimal Runtime does **not** implement:
+The Runtime does **not** yet implement:
 
-- `auth.signup` or CRUD business execution;
-- request dispatch or an HTTP/gRPC API;
-- PostgreSQL, Redis, or other provider adapters;
+- public request dispatch or an HTTP/gRPC invocation API;
+- email OTP execution, Verification Store writes, or Email Sender calls;
+- PostgreSQL, Redis, or other real provider adapters;
 - provider selection/resolution;
-- migrations;
-- SDKs or source-language DSL evaluation;
+- CRUD business execution;
+- signin, password reset, sessions, or JWT behavior;
+- migrations for auth execution;
 - remote Manifest registries or hot reload;
 - BeeBox Cloud, Account, Registry, Entitlement, or Billing dependencies;
 - commercial gating or license-server checks.
 
-The next execution vertical slice can build on the validated plan without changing the canonical source-of-truth boundary.
+The current signup execution core is an architecture/proof vertical slice, not production-ready or externally deployable authentication yet.

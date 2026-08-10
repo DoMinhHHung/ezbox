@@ -90,12 +90,12 @@
         "minLength": {
           "type": "integer",
           "minimum": 0,
-          "description": "Minimum length for textual input."
+          "description": "Minimum number of Unicode code points allowed in textual input; encoded byte length, UTF-16 code-unit count, and grapheme-cluster count are not used."
         },
         "maxLength": {
           "type": "integer",
           "minimum": 0,
-          "description": "Maximum length for textual input."
+          "description": "Maximum number of Unicode code points allowed in textual input; encoded byte length, UTF-16 code-unit count, and grapheme-cluster count are not used."
         }
       },
       "description": "Typed validation rules. Password validation is separate from password hashing."
