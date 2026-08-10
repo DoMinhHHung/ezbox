@@ -1,0 +1,19 @@
+configVersion: beebox.runtime/v1
+runtime:
+  verificationKeyEnv: BEEBOX_VERIFICATION_KEY
+providers:
+  postgres-main:
+    kind: postgres
+    dsnEnv: BEEBOX_POSTGRES_DSN
+  gmail-main:
+    kind: gmail-smtp
+    accountEnv: BEEBOX_GMAIL_ACCOUNT
+    appPasswordEnv: BEEBOX_GMAIL_APP_PASSWORD
+    timeout: 30s
+bindings:
+  signup:
+    beebox.store.identity: postgres-main
+    beebox.store.credential: postgres-main
+    beebox.store.verification: postgres-main
+    beebox.transaction: postgres-main
+    beebox.email.sender: gmail-main
