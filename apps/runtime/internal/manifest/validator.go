@@ -387,11 +387,13 @@ func expectedCapabilities(definition *FunctionDefinition) (map[string]struct{}, 
 		}
 		if hasPassword {
 			expected["beebox.store.credential"] = struct{}{}
-			expected["beebox.transaction"] = struct{}{}
 		}
 		if definition.Verification != nil {
 			expected["beebox.store.verification"] = struct{}{}
 			expected["beebox.email.sender"] = struct{}{}
+		}
+		if hasPassword || definition.Verification != nil {
+			expected["beebox.transaction"] = struct{}{}
 		}
 	case "beebox.crud.entity":
 		expected["beebox.store.entity"] = struct{}{}
