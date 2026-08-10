@@ -19,6 +19,7 @@ const MaxInvocationBodyBytes int64 = 1 << 20
 const (
 	ReadHeaderTimeout    = 5 * time.Second
 	ReadTimeout          = 30 * time.Second
+	WriteTimeout         = time.Duration(0)
 	ResponseWriteTimeout = 30 * time.Second
 	IdleTimeout          = 2 * time.Minute
 	ShutdownTimeout      = 30 * time.Second
@@ -72,7 +73,7 @@ func NewServer(addr string, handler http.Handler) *http.Server {
 		Handler:           handler,
 		ReadHeaderTimeout: ReadHeaderTimeout,
 		ReadTimeout:       ReadTimeout,
-		WriteTimeout:      0,
+		WriteTimeout:      WriteTimeout,
 		IdleTimeout:       IdleTimeout,
 		MaxHeaderBytes:    MaxHeaderBytes,
 	}
