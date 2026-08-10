@@ -22,7 +22,8 @@ import (
 // semantic storage boundaries. Its Go shape is internal/unfrozen provider work,
 // not a public BeeBox provider SDK contract.
 type Adapter struct {
-	pool *pgxpool.Pool
+	pool                    *pgxpool.Pool
+	identityUniquenessScope string
 }
 
 var (
@@ -33,13 +34,19 @@ var (
 	_ auth.VerificationChallengeStore = (*transactionStore)(nil)
 )
 
-// New constructs an adapter around an already configured PostgreSQL pool.
-// Runtime provider resolution/configuration deliberately remains outside this slice.
-func New(pool *pgxpool.Pool) (*Adapter, error) {
+// New constructs an adapter around an already configured PostgreSQL pool and
+// one explicit semantic identity-uniqueness scope. This opaque scope is not
+// provider configuration and this PR does not assign it meaning such as
+// function, tenant, or global identity namespace; canonical ownership of that
+// semantic scope remains to be defined before Runtime provider wiring.
+func New(pool *pgxpool.Pool, identityUniquenessScope string) (*Adapter, error) {
 	if pool == nil {
 		return nil, errors.New("postgres auth adapter requires a connection pool")
 	}
-	return &Adapter{pool: pool}, nil
+	if identityUniquenessScope == "" {
+		return nil, errors.New("postgres auth adapter requires an explicit identity uniqueness scope")
+	}
+	return &Adapter{pool: pool, identityUniquenessScope: identityUniquenessScope}, nil
 }
 
 func (a *Adapter) CreateIdentity(ctx context.Context, identity auth.Identity) (auth.IdentityRef, error) {
@@ -52,7 +59,7 @@ func (a *Adapter) CreateIdentity(ctx context.Context, identity auth.Identity) (a
 
 	var ref auth.IdentityRef
 	err := a.withTransaction(ctx, func(txCtx context.Context, tx pgx.Tx) error {
-		created, err := (&transactionStore{tx: tx}).CreateIdentity(txCtx, identity)
+		created, err := (&transactionStore{tx: tx, identityUniquenessScope: a.identityUniquenessScope}).CreateIdentity(txCtx, identity)
 		if err != nil {
 			return err
 		}
@@ -80,7 +87,7 @@ func (a *Adapter) WithinTransaction(
 	}
 
 	return a.withTransaction(ctx, func(txCtx context.Context, tx pgx.Tx) error {
-		return fn(txCtx, &transactionStore{tx: tx})
+		return fn(txCtx, &transactionStore{tx: tx, identityUniquenessScope: a.identityUniquenessScope})
 	})
 }
 
@@ -105,7 +112,8 @@ func (a *Adapter) withTransaction(ctx context.Context, fn func(context.Context, 
 }
 
 type transactionStore struct {
-	tx pgx.Tx
+	tx                      pgx.Tx
+	identityUniquenessScope string
 }
 
 func (s *transactionStore) CreateIdentity(ctx context.Context, identity auth.Identity) (auth.IdentityRef, error) {
@@ -115,8 +123,11 @@ func (s *transactionStore) CreateIdentity(ctx context.Context, identity auth.Ide
 	if s == nil || s.tx == nil {
 		return "", errors.New("postgres auth transaction store is not initialized")
 	}
+	if s.identityUniquenessScope == "" {
+		return "", errors.New("postgres auth transaction store requires an identity uniqueness scope")
+	}
 
-	fieldsJSON, uniqueValues, err := encodeIdentity(identity)
+	fieldsJSON, uniqueValues, err := encodeIdentity(identity, s.identityUniquenessScope)
 	if err != nil {
 		return "", err
 	}
@@ -133,12 +144,14 @@ func (s *transactionStore) CreateIdentity(ctx context.Context, identity auth.Ide
 				FROM beebox_auth_identity_unique_values
 				WHERE lock_key_high = $1
 				  AND lock_key_low = $2
-				  AND field_name = $3
-				  AND value_type = $4
-				  AND value_text = $5
+				  AND scope_key = $3
+				  AND field_name = $4
+				  AND value_type = $5
+				  AND value_text = $6
 			)`,
 			unique.lockHigh,
 			unique.lockLow,
+			s.identityUniquenessScope,
 			unique.field,
 			unique.valueType,
 			unique.valueText,
@@ -165,14 +178,16 @@ func (s *transactionStore) CreateIdentity(ctx context.Context, identity auth.Ide
 		if _, err := s.tx.Exec(ctx, `
 			INSERT INTO beebox_auth_identity_unique_values (
 				identity_ref,
+				scope_key,
 				field_name,
 				value_type,
 				value_text,
 				lock_key_high,
 				lock_key_low
 			)
-			VALUES ($1::uuid, $2, $3, $4, $5, $6)`,
+			VALUES ($1::uuid, $2, $3, $4, $5, $6, $7)`,
 			identityRef,
+			s.identityUniquenessScope,
 			unique.field,
 			unique.valueType,
 			unique.valueText,
@@ -238,6 +253,9 @@ func (s *transactionStore) CreateVerificationChallenge(
 	if len(challenge.Verifier) == 0 {
 		return errors.New("postgres verification challenge verifier is unavailable")
 	}
+	if err := ensureCommitTimestampTracking(ctx, s.tx); err != nil {
+		return err
+	}
 
 	if _, err := s.tx.Exec(ctx, `
 		INSERT INTO beebox_auth_verification_challenges (
@@ -247,13 +265,14 @@ func (s *transactionStore) CreateVerificationChallenge(
 			target_field,
 			target_value,
 			verifier,
-			created_at,
+			durable_created_at,
+			enrollment_xid,
 			ttl_seconds,
 			max_attempts,
 			failed_attempts,
 			consumed_at
 		)
-		VALUES ($1, $2, $3::uuid, $4, $5, $6, clock_timestamp(), $7, $8, '0', NULL)`,
+		VALUES ($1, $2, $3::uuid, $4, $5, $6, NULL, pg_current_xact_id(), $7, $8, '0', NULL)`,
 		challenge.Function,
 		challenge.ChallengeID,
 		string(challenge.Identity),
@@ -281,6 +300,9 @@ func (a *Adapter) ApplyVerificationAttempt(
 	if attempt.Evaluate == nil {
 		return auth.VerificationAttemptResult{}, errors.New("postgres verification candidate evaluator is unavailable")
 	}
+	if err := ensureCommitTimestampTracking(ctx, a.pool); err != nil {
+		return auth.VerificationAttemptResult{}, err
+	}
 
 	tx, err := a.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -291,16 +313,17 @@ func (a *Adapter) ApplyVerificationAttempt(
 	}
 
 	var (
-		identityRef     string
-		targetField     string
-		targetValue     string
-		verifier        []byte
-		createdAt       time.Time
-		ttlText         string
-		maxAttemptsText string
-		failedText      string
-		consumed        bool
-		observedAt      time.Time
+		identityRef       string
+		targetField       string
+		targetValue       string
+		verifier          []byte
+		durableCreatedAt  time.Time
+		originUnavailable bool
+		ttlText           string
+		maxAttemptsText   string
+		failedText        string
+		consumed          bool
+		observedAt        time.Time
 	)
 
 	err = tx.QueryRow(ctx, `
@@ -309,7 +332,21 @@ func (a *Adapter) ApplyVerificationAttempt(
 			target_field,
 			target_value,
 			verifier,
-			created_at,
+			COALESCE(
+				durable_created_at,
+				CASE
+					WHEN pg_xact_status(enrollment_xid) = 'committed'
+					THEN pg_xact_commit_timestamp(enrollment_xid::xid)
+				END,
+				clock_timestamp()
+			),
+			COALESCE(
+				durable_created_at,
+				CASE
+					WHEN pg_xact_status(enrollment_xid) = 'committed'
+					THEN pg_xact_commit_timestamp(enrollment_xid::xid)
+				END
+			) IS NULL,
 			ttl_seconds,
 			max_attempts,
 			failed_attempts,
@@ -326,7 +363,8 @@ func (a *Adapter) ApplyVerificationAttempt(
 		&targetField,
 		&targetValue,
 		&verifier,
-		&createdAt,
+		&durableCreatedAt,
+		&originUnavailable,
 		&ttlText,
 		&maxAttemptsText,
 		&failedText,
@@ -340,6 +378,10 @@ func (a *Adapter) ApplyVerificationAttempt(
 	if err != nil {
 		rollback()
 		return auth.VerificationAttemptResult{}, safePostgresError("load verification challenge", err)
+	}
+	if originUnavailable {
+		rollback()
+		return auth.VerificationAttemptResult{}, errors.New("postgres verification durable creation timestamp is unavailable")
 	}
 
 	ttlSeconds, ok := new(big.Int).SetString(ttlText, 10)
@@ -362,7 +404,7 @@ func (a *Adapter) ApplyVerificationAttempt(
 		rollback()
 		return auth.VerificationAttemptResult{Outcome: auth.VerificationAttemptConsumed}, nil
 	}
-	if verificationChallengeExpired(observedAt, createdAt, ttlSeconds) {
+	if verificationChallengeExpired(observedAt, durableCreatedAt, ttlSeconds) {
 		rollback()
 		return auth.VerificationAttemptResult{Outcome: auth.VerificationAttemptExpired}, nil
 	}
@@ -390,11 +432,13 @@ func (a *Adapter) ApplyVerificationAttempt(
 	if matches {
 		if _, err := tx.Exec(ctx, `
 			UPDATE beebox_auth_verification_challenges
-			SET consumed_at = clock_timestamp()
+			SET consumed_at = clock_timestamp(),
+				durable_created_at = COALESCE(durable_created_at, $3)
 			WHERE function_name = $1
 			  AND challenge_id = $2`,
 			attempt.Function,
 			attempt.ChallengeID,
+			durableCreatedAt,
 		); err != nil {
 			rollback()
 			return auth.VerificationAttemptResult{}, safePostgresError("consume verification challenge", err)
@@ -427,12 +471,14 @@ func (a *Adapter) ApplyVerificationAttempt(
 	failedAttempts.Add(failedAttempts, big.NewInt(1))
 	if _, err := tx.Exec(ctx, `
 		UPDATE beebox_auth_verification_challenges
-		SET failed_attempts = $3
+		SET failed_attempts = $3,
+			durable_created_at = COALESCE(durable_created_at, $4)
 		WHERE function_name = $1
 		  AND challenge_id = $2`,
 		attempt.Function,
 		attempt.ChallengeID,
 		failedAttempts.String(),
+		durableCreatedAt,
 	); err != nil {
 		rollback()
 		return auth.VerificationAttemptResult{}, safePostgresError("account verification failure", err)
@@ -457,6 +503,21 @@ func commitVerificationTransition(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
+type postgresRowQuerier interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func ensureCommitTimestampTracking(ctx context.Context, querier postgresRowQuerier) error {
+	var enabled bool
+	if err := querier.QueryRow(ctx, `SELECT current_setting('track_commit_timestamp') = 'on'`).Scan(&enabled); err != nil {
+		return safePostgresError("check commit timestamp tracking", err)
+	}
+	if !enabled {
+		return errors.New("postgres verification requires track_commit_timestamp=on")
+	}
+	return nil
+}
+
 type storedIdentityValue struct {
 	Type  string `json:"type"`
 	Value string `json:"value"`
@@ -470,7 +531,7 @@ type semanticUniqueValue struct {
 	lockLow   int32
 }
 
-func encodeIdentity(identity auth.Identity) ([]byte, []semanticUniqueValue, error) {
+func encodeIdentity(identity auth.Identity, uniquenessScope string) ([]byte, []semanticUniqueValue, error) {
 	stored := make(map[string]storedIdentityValue, len(identity.Fields))
 	for field, value := range identity.Fields {
 		encoded, err := encodeIdentityValue(value)
@@ -491,7 +552,7 @@ func encodeIdentity(identity auth.Identity) ([]byte, []semanticUniqueValue, erro
 		if !ok {
 			continue
 		}
-		high, low := semanticUniqueLock(field, value.Type, value.Value)
+		high, low := semanticUniqueLock(uniquenessScope, field, value.Type, value.Value)
 		unique = append(unique, semanticUniqueValue{
 			field:     field,
 			valueType: value.Type,
@@ -541,8 +602,9 @@ func encodeIdentityValue(value any) (storedIdentityValue, error) {
 	}
 }
 
-func semanticUniqueLock(field, valueType, value string) (int32, int32) {
+func semanticUniqueLock(scope, field, valueType, value string) (int32, int32) {
 	hash := sha256.New()
+	writeLockPart(hash, scope)
 	writeLockPart(hash, field)
 	writeLockPart(hash, valueType)
 	writeLockPart(hash, value)
