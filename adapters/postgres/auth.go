@@ -51,8 +51,8 @@ func (a *Adapter) CreateIdentity(ctx context.Context, identity auth.Identity) (a
 	}
 
 	var ref auth.IdentityRef
-	err := a.withTransaction(ctx, func(txCtx context.Context, tx pgx.Tx) error {
-		created, err := (&transactionStore{tx: tx}).CreateIdentity(txCtx, identity)
+	err := a.withTransaction(ctx, func(txCtx context.Context, store *transactionStore) error {
+		created, err := store.CreateIdentity(txCtx, identity)
 		if err != nil {
 			return err
 		}
@@ -79,22 +79,30 @@ func (a *Adapter) WithinTransaction(
 		return errors.New("postgres auth transaction callback is unavailable")
 	}
 
-	return a.withTransaction(ctx, func(txCtx context.Context, tx pgx.Tx) error {
-		return fn(txCtx, &transactionStore{tx: tx})
+	return a.withTransaction(ctx, func(txCtx context.Context, store *transactionStore) error {
+		return fn(txCtx, store)
 	})
 }
 
-func (a *Adapter) withTransaction(ctx context.Context, fn func(context.Context, pgx.Tx) error) error {
+func (a *Adapter) withTransaction(
+	ctx context.Context,
+	fn func(context.Context, *transactionStore) error,
+) error {
 	tx, err := a.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return safePostgresError("begin transaction", err)
 	}
+	store := &transactionStore{tx: tx}
 
-	if err := fn(ctx, tx); err != nil {
+	if err := fn(ctx, store); err != nil {
 		_ = tx.Rollback(context.WithoutCancel(ctx))
 		return err
 	}
 	if err := ctx.Err(); err != nil {
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+		return err
+	}
+	if err := store.validateEnrolledVerificationChallenges(ctx); err != nil {
 		_ = tx.Rollback(context.WithoutCancel(ctx))
 		return err
 	}
@@ -104,8 +112,14 @@ func (a *Adapter) withTransaction(ctx context.Context, fn func(context.Context, 
 	return nil
 }
 
+type enrolledVerificationChallenge struct {
+	createdAt  time.Time
+	ttlSeconds *big.Int
+}
+
 type transactionStore struct {
-	tx pgx.Tx
+	tx                    pgx.Tx
+	enrolledVerifications []enrolledVerificationChallenge
 }
 
 func (s *transactionStore) CreateIdentity(ctx context.Context, identity auth.Identity) (auth.IdentityRef, error) {
@@ -237,11 +251,9 @@ func (s *transactionStore) CreateVerificationChallenge(
 	if len(challenge.Verifier) == 0 {
 		return errors.New("postgres verification challenge verifier is unavailable")
 	}
-	if err := ensureCommitTimestampTracking(ctx, s.tx); err != nil {
-		return err
-	}
 
-	if _, err := s.tx.Exec(ctx, `
+	var createdAt time.Time
+	if err := s.tx.QueryRow(ctx, `
 		INSERT INTO beebox_auth_verification_challenges (
 			function_name,
 			challenge_id,
@@ -250,13 +262,13 @@ func (s *transactionStore) CreateVerificationChallenge(
 			target_value,
 			verifier,
 			created_at,
-			enrollment_xid,
 			ttl_seconds,
 			max_attempts,
 			failed_attempts,
 			consumed_at
 		)
-		VALUES ($1, $2, $3::uuid, $4, $5, $6, NULL, pg_current_xact_id(), $7, $8, '0', NULL)`,
+		VALUES ($1, $2, $3::uuid, $4, $5, $6, clock_timestamp(), $7, $8, '0', NULL)
+		RETURNING created_at`,
 		challenge.Function,
 		challenge.ChallengeID,
 		string(challenge.Identity),
@@ -265,8 +277,29 @@ func (s *transactionStore) CreateVerificationChallenge(
 		append([]byte(nil), challenge.Verifier...),
 		ttlSeconds,
 		maxAttempts,
-	); err != nil {
+	).Scan(&createdAt); err != nil {
 		return safePostgresError("persist verification challenge", err)
+	}
+
+	s.enrolledVerifications = append(s.enrolledVerifications, enrolledVerificationChallenge{
+		createdAt:  createdAt,
+		ttlSeconds: new(big.Int).Set(challenge.TTLSeconds),
+	})
+	return nil
+}
+
+func (s *transactionStore) validateEnrolledVerificationChallenges(ctx context.Context) error {
+	if len(s.enrolledVerifications) == 0 {
+		return nil
+	}
+	var observedAt time.Time
+	if err := s.tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&observedAt); err != nil {
+		return safePostgresError("check verification challenge eligibility before commit", err)
+	}
+	for _, challenge := range s.enrolledVerifications {
+		if verificationChallengeExpired(observedAt, challenge.createdAt, challenge.ttlSeconds) {
+			return &auth.VerificationEnrollmentExpiredError{}
+		}
 	}
 	return nil
 }
@@ -284,9 +317,6 @@ func (a *Adapter) ApplyVerificationAttempt(
 	if attempt.Evaluate == nil {
 		return auth.VerificationAttemptResult{}, errors.New("postgres verification candidate evaluator is unavailable")
 	}
-	if err := ensureCommitTimestampTracking(ctx, a.pool); err != nil {
-		return auth.VerificationAttemptResult{}, err
-	}
 
 	tx, err := a.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -297,17 +327,16 @@ func (a *Adapter) ApplyVerificationAttempt(
 	}
 
 	var (
-		identityRef       string
-		targetField       string
-		targetValue       string
-		verifier          []byte
-		durableCreatedAt  time.Time
-		originUnavailable bool
-		ttlText           string
-		maxAttemptsText   string
-		failedText        string
-		consumed          bool
-		observedAt        time.Time
+		identityRef     string
+		targetField     string
+		targetValue     string
+		verifier        []byte
+		createdAt       time.Time
+		ttlText         string
+		maxAttemptsText string
+		failedText      string
+		consumed        bool
+		observedAt      time.Time
 	)
 
 	err = tx.QueryRow(ctx, `
@@ -316,21 +345,7 @@ func (a *Adapter) ApplyVerificationAttempt(
 			target_field,
 			target_value,
 			verifier,
-			COALESCE(
-				created_at,
-				CASE
-					WHEN pg_xact_status(enrollment_xid) = 'committed'
-					THEN pg_xact_commit_timestamp(enrollment_xid::xid)
-				END,
-				clock_timestamp()
-			),
-			COALESCE(
-				created_at,
-				CASE
-					WHEN pg_xact_status(enrollment_xid) = 'committed'
-					THEN pg_xact_commit_timestamp(enrollment_xid::xid)
-				END
-			) IS NULL,
+			created_at,
 			ttl_seconds,
 			max_attempts,
 			failed_attempts,
@@ -347,8 +362,7 @@ func (a *Adapter) ApplyVerificationAttempt(
 		&targetField,
 		&targetValue,
 		&verifier,
-		&durableCreatedAt,
-		&originUnavailable,
+		&createdAt,
 		&ttlText,
 		&maxAttemptsText,
 		&failedText,
@@ -362,10 +376,6 @@ func (a *Adapter) ApplyVerificationAttempt(
 	if err != nil {
 		rollback()
 		return auth.VerificationAttemptResult{}, safePostgresError("load verification challenge", err)
-	}
-	if originUnavailable {
-		rollback()
-		return auth.VerificationAttemptResult{}, errors.New("postgres verification durable creation timestamp is unavailable")
 	}
 
 	ttlSeconds, ok := new(big.Int).SetString(ttlText, 10)
@@ -388,7 +398,7 @@ func (a *Adapter) ApplyVerificationAttempt(
 		rollback()
 		return auth.VerificationAttemptResult{Outcome: auth.VerificationAttemptConsumed}, nil
 	}
-	if verificationChallengeExpired(observedAt, durableCreatedAt, ttlSeconds) {
+	if verificationChallengeExpired(observedAt, createdAt, ttlSeconds) {
 		rollback()
 		return auth.VerificationAttemptResult{Outcome: auth.VerificationAttemptExpired}, nil
 	}
@@ -416,13 +426,11 @@ func (a *Adapter) ApplyVerificationAttempt(
 	if matches {
 		if _, err := tx.Exec(ctx, `
 			UPDATE beebox_auth_verification_challenges
-			SET consumed_at = clock_timestamp(),
-				created_at = COALESCE(created_at, $3)
+			SET consumed_at = clock_timestamp()
 			WHERE function_name = $1
 			  AND challenge_id = $2`,
 			attempt.Function,
 			attempt.ChallengeID,
-			durableCreatedAt,
 		); err != nil {
 			rollback()
 			return auth.VerificationAttemptResult{}, safePostgresError("consume verification challenge", err)
@@ -455,14 +463,12 @@ func (a *Adapter) ApplyVerificationAttempt(
 	failedAttempts.Add(failedAttempts, big.NewInt(1))
 	if _, err := tx.Exec(ctx, `
 		UPDATE beebox_auth_verification_challenges
-		SET failed_attempts = $3,
-			created_at = COALESCE(created_at, $4)
+		SET failed_attempts = $3
 		WHERE function_name = $1
 		  AND challenge_id = $2`,
 		attempt.Function,
 		attempt.ChallengeID,
 		failedAttempts.String(),
-		durableCreatedAt,
 	); err != nil {
 		rollback()
 		return auth.VerificationAttemptResult{}, safePostgresError("account verification failure", err)
@@ -483,21 +489,6 @@ func commitVerificationTransition(ctx context.Context, tx pgx.Tx) error {
 	}
 	if err := tx.Commit(context.WithoutCancel(ctx)); err != nil {
 		return safePostgresError("commit verification transition", err)
-	}
-	return nil
-}
-
-type postgresRowQuerier interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}
-
-func ensureCommitTimestampTracking(ctx context.Context, querier postgresRowQuerier) error {
-	var enabled bool
-	if err := querier.QueryRow(ctx, `SELECT current_setting('track_commit_timestamp') = 'on'`).Scan(&enabled); err != nil {
-		return safePostgresError("check commit timestamp tracking", err)
-	}
-	if !enabled {
-		return errors.New("postgres verification requires track_commit_timestamp=on")
 	}
 	return nil
 }
