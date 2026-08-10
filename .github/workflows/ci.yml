@@ -121,6 +121,7 @@ jobs:
           go test -race -shuffle=on -count=1 ./adapters/postgres -run '^TestPostgresIntegration'
           go test -race -shuffle=on -count=1 ./apps/runtime/internal/provider -run '^TestPostgresIntegration'
           go test -race -shuffle=on -count=1 ./apps/runtime/internal/httptransport -run '^TestPostgresIntegration'
+          go test -race -shuffle=on -count=1 ./cli/internal/command -run '^TestPostgresIntegration'
 
   node-sdk:
     name: Node SDK
@@ -211,34 +212,8 @@ jobs:
               dsnEnv: BEEBOX_POSTGRES_DSN
           YAML
 
-          cat > "$work/migrate.go" <<'GO'
-          package main
-
-          import (
-            "context"
-            "os"
-
-            "github.com/DoMinhHHung/beebox/adapters/postgres"
-            "github.com/jackc/pgx/v5/pgxpool"
-          )
-
-          func main() {
-            ctx := context.Background()
-            pool, err := pgxpool.New(ctx, os.Getenv("BEEBOX_POSTGRES_DSN"))
-            if err != nil {
-              panic("construct test PostgreSQL pool")
-            }
-            defer pool.Close()
-            adapter, err := postgres.NewWithDomain(pool, "postgres-main")
-            if err != nil {
-              panic("construct test PostgreSQL adapter")
-            }
-            if err := adapter.Migrate(ctx); err != nil {
-              panic("apply explicit test PostgreSQL migrations")
-            }
-          }
-          GO
-          go run "$work/migrate.go"
+          go build -o "$work/beebox" ./cli/cmd/beebox
+          "$work/beebox" migrate --runtime-config "$work/runtime.yaml" --provider postgres-main
 
           go build -o "$work/runtime" ./apps/runtime/cmd/runtime
           BEEBOX_MANIFEST_PATH="$work/manifest.json" \
