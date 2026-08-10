@@ -1,0 +1,8 @@
+{
+  "protocolVersion": "beebox.invocation/v1",
+  "ok": false,
+  "error": {
+    "code": "verification_challenge_not_found",
+    "message": "verification challenge was not found"
+  }
+}
