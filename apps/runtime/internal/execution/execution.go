@@ -14,7 +14,7 @@ import (
 // Runtime plan. It intentionally does not define a public invocation protocol.
 type Executor struct {
 	functions map[string]plan.Function
-	auth      authfunction.Dependencies
+	auth      map[string]authfunction.Dependencies
 }
 
 // Result is Runtime-internal execution output. No public network response
@@ -48,11 +48,30 @@ func (e *UnsupportedFunctionError) Error() string {
 }
 
 func New(runtimePlan plan.Plan, authDependencies authfunction.Dependencies) *Executor {
+	dependencies := make(map[string]authfunction.Dependencies, len(runtimePlan.Functions))
+	for _, function := range runtimePlan.Functions {
+		if function.Kind == "beebox.auth.signup" {
+			dependencies[function.Name] = authDependencies
+		}
+	}
+	return NewResolved(runtimePlan, dependencies)
+}
+
+// NewResolved constructs an Executor with dependencies resolved independently
+// for each canonical logical function. Runtime provider bootstrap uses this path;
+// the uniform New constructor remains only for existing direct in-process tests.
+func NewResolved(runtimePlan plan.Plan, authDependencies map[string]authfunction.Dependencies) *Executor {
 	functions := make(map[string]plan.Function, len(runtimePlan.Functions))
 	for _, function := range runtimePlan.Functions {
 		functions[function.Name] = function
 	}
-	return &Executor{functions: functions, auth: authDependencies}
+	dependencies := make(map[string]authfunction.Dependencies, len(authDependencies))
+	for name, dependency := range authDependencies {
+		clone := dependency
+		clone.VerificationKey = append([]byte(nil), dependency.VerificationKey...)
+		dependencies[name] = clone
+	}
+	return &Executor{functions: functions, auth: dependencies}
 }
 
 // Execute invokes one planned function by its canonical logical identity using
@@ -76,7 +95,7 @@ func (e *Executor) Execute(ctx context.Context, name string, input map[string]an
 		if err != nil {
 			return Result{}, err
 		}
-		authResult, err := authfunction.ExecuteSignup(ctx, definition, e.auth, input)
+		authResult, err := authfunction.ExecuteSignup(ctx, definition, e.auth[name], input)
 		result := Result{Identity: authResult.Identity}
 		if authResult.Verification != nil {
 			result.Verification = &VerificationResult{ChallengeID: authResult.Verification.ChallengeID}
@@ -125,7 +144,7 @@ func (e *Executor) VerifyEmailOTP(
 		}
 	}
 
-	authResult, err := authfunction.VerifyEmailOTP(ctx, definition.Name, challengeID, candidateOTP, e.auth)
+	authResult, err := authfunction.VerifyEmailOTP(ctx, definition.Name, challengeID, candidateOTP, e.auth[name])
 	result := VerificationConsumptionResult{ChallengeID: authResult.ChallengeID}
 	if err != nil {
 		return result, err
