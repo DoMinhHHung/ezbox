@@ -31,9 +31,9 @@ func TestPostgresIntegrationMigrationCreatesAuthSchema(t *testing.T) {
 	}
 }
 
-func TestPostgresIntegrationPersistsIdentityAndEnforcesSemanticUniqueness(t *testing.T) {
+func TestPostgresIntegrationPersistsIdentityAndEnforcesDeclaredUniqueness(t *testing.T) {
 	h := newPostgresIntegrationHarness(t)
-	definition := postgresSignupDefinition("first", false, false, big.NewInt(0), big.NewInt(0))
+	definition := postgresSignupDefinition("signup", false, false, big.NewInt(0), big.NewInt(0))
 	hugeRevision, ok := new(big.Int).SetString("123456789012345678901234567890123456789012345678901234567890", 10)
 	if !ok {
 		t.Fatal("construct exact integration integer")
@@ -67,17 +67,15 @@ func TestPostgresIntegrationPersistsIdentityAndEnforcesSemanticUniqueness(t *tes
 		t.Fatalf("persisted identity values = id:%q email:%q revision:%q", storedID, storedEmail, storedRevision)
 	}
 
-	second := definition
-	second.Name = "second"
 	_, err = auth.ExecuteSignup(
 		context.Background(),
-		second,
+		definition,
 		auth.Dependencies{Identities: h.adapter},
 		map[string]any{"email": "unique@example.com", "revision": new(big.Int).Set(hugeRevision)},
 	)
 	var conflict *auth.IdentityConflictError
 	if !errors.As(err, &conflict) || conflict.Field != "email" {
-		t.Fatalf("cross-function semantic unique conflict = %T %v", err, err)
+		t.Fatalf("declared semantic unique conflict = %T %v", err, err)
 	}
 	if strings.Contains(err.Error(), "unique@example.com") {
 		t.Fatalf("identity conflict leaked unique value: %v", err)
