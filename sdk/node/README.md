@@ -79,7 +79,7 @@ The declaration normalizes to the existing `beebox.function/v1` semantics. In pa
 - ID generation and password hash strategies remain explicit developer choices;
 - `"10m"` normalizes exactly to `ttlSeconds: 600`.
 
-There is no hidden UUID or password-hash default.
+There is no hidden UUID, password-hash, or verification default. The example `status` field is ordinary developer-declared data; successful verification does not imply `status = active` or any other field-name-based mutation.
 
 ## CRUD declaration
 
@@ -167,7 +167,7 @@ Developers do not manually write `requires` arrays.
 
 The SDK contains a deliberately narrow Capability Spec v1 projection for the currently maintained declarations:
 
-- `beebox.auth.signup` derives Identity Store; a password adds Credential Store + Transaction; email OTP adds Verification Store + Email Sender;
+- `beebox.auth.signup` derives Identity Store; a password adds Credential Store and requires Transaction; email OTP adds Verification Store + Email Sender and also requires Transaction, including passwordless verified signup;
 - `beebox.crud.entity` derives Entity Store;
 - CRUD verification is rejected because current maintained CRUD semantics do not support it.
 
