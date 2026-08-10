@@ -304,13 +304,13 @@ func TestExecuteSignupRollsBackIdentityWhenCredentialPersistenceFails(t *testing
 
 func TestExecuteSignupSurfacesIdentityConflictWithoutOverwrite(t *testing.T) {
 	backend := newFakeBackend()
-	first := SignupDefinition{Name: "first", Fields: []FieldDefinition{{Name: "email", Type: "email", Required: true, Unique: true}}}
-	if _, err := ExecuteSignup(context.Background(), first, Dependencies{Identities: backend}, map[string]any{"email": "duplicate@example.com"}); err != nil {
+	definition := SignupDefinition{Name: "signup", Fields: []FieldDefinition{{Name: "email", Type: "email", Required: true, Unique: true}}}
+	if _, err := ExecuteSignup(context.Background(), definition, Dependencies{Identities: backend}, map[string]any{"email": "duplicate@example.com"}); err != nil {
 		t.Fatalf("seed identity: %v", err)
 	}
 	before := len(backend.identities)
 
-	_, err := ExecuteSignup(context.Background(), SignupDefinition{Name: "second", Fields: first.Fields}, Dependencies{Identities: backend}, map[string]any{"email": "duplicate@example.com"})
+	_, err := ExecuteSignup(context.Background(), definition, Dependencies{Identities: backend}, map[string]any{"email": "duplicate@example.com"})
 	var conflict *IdentityConflictError
 	if !errors.As(err, &conflict) || conflict.Field != "email" {
 		t.Fatalf("conflict error = %v", err)
@@ -603,6 +603,8 @@ func (s *fakeTransactionStore) commit() {
 	s.backend.commits++
 }
 
+// uniqueKey is only fake-backend test state; it does not define the canonical
+// namespace/scope of Function Spec unique:true semantics.
 func uniqueKey(field string, value any) string {
 	if integer, ok := value.(*big.Int); ok && integer != nil {
 		return field + "|integer|" + integer.String()
