@@ -2,7 +2,7 @@
 
 [English](#english) · [Tiếng Việt](#tiếng-việt)
 
-> Status: pre-alpha foundation. The TypeScript declaration/serialization SDK under `sdk/node` is the first implemented language SDK surface. The Go Runtime now also contains the first in-process maintained `beebox.auth.signup` execution core for definitions without verification; public invocation transport, email OTP execution, real providers, PostgreSQL, Redis, and the other language SDKs remain future work.
+> Status: pre-alpha foundation. The TypeScript declaration/serialization SDK under `sdk/node` is the first implemented language SDK surface. The Go Runtime contains in-process maintained `beebox.auth.signup` execution including email OTP issuance and consumption. The repository now also contains the first PostgreSQL auth storage adapter vertical slice; Runtime provider resolution/wiring, public invocation transport, email providers, Redis, and the other language SDKs remain future work.
 
 ---
 
