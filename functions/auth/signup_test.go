@@ -291,8 +291,11 @@ func TestExecuteSignupRollsBackIdentityWhenCredentialPersistenceFails(t *testing
 		"email":    "rollback@example.com",
 		"password": testPassword,
 	})
-	if err == nil || !strings.Contains(err.Error(), "credential backend unavailable") {
+	if err == nil || !strings.Contains(err.Error(), "credential persistence failed") {
 		t.Fatalf("credential failure error = %v", err)
+	}
+	if strings.Contains(err.Error(), "credential backend unavailable") {
+		t.Fatalf("credential failure exposed backend error text: %v", err)
 	}
 	if len(backend.identities) != 0 || len(backend.credentials) != 0 || backend.commits != 0 {
 		t.Fatal("credential failure committed partial signup state")
