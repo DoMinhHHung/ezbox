@@ -23,6 +23,7 @@ type smtpTestOptions struct {
 	rejectAuth               bool
 	rejectRecipient          bool
 	rejectData               bool
+	rejectAfterData          bool
 	dropBeforeDataAcceptance bool
 	closeAfterDataAcceptance bool
 	stallQuit                bool
@@ -35,15 +36,15 @@ type smtpTestServer struct {
 	roots     *x509.CertPool
 	options   smtpTestOptions
 
-	mu                        sync.Mutex
-	connections               int
-	authBeforeTLS             bool
+	mu                         sync.Mutex
+	connections                int
+	authBeforeTLS              bool
 	storageCommittedBeforeAuth bool
-	authAccount               string
-	authPassword              string
-	envelopeSender            string
-	envelopeRecipient         string
-	message                   []byte
+	authAccount                string
+	authPassword               string
+	envelopeSender             string
+	envelopeRecipient          string
+	message                    []byte
 
 	accepted     chan struct{}
 	acceptedOnce sync.Once
@@ -218,6 +219,10 @@ func (s *smtpTestServer) handle(initial net.Conn) {
 			s.message = append([]byte(nil), message...)
 			s.mu.Unlock()
 			if s.options.dropBeforeDataAcceptance {
+				return
+			}
+			if s.options.rejectAfterData {
+				_ = smtpReply(writer, "554 5.7.1 SECRET-SMTP-AFTER-DATA-REJECTED\r\n")
 				return
 			}
 			if !smtpReply(writer, "250 2.0.0 Message accepted\r\n") {
