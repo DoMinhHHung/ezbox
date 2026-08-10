@@ -19,6 +19,8 @@ import {
 } from "./dsl.js";
 
 const FUNCTION_DECLARATION = Symbol("beebox.function-declaration");
+const functionDeclarations = new WeakSet<object>();
+const manifests = new WeakSet<object>();
 
 export interface FunctionDeclaration {
   readonly [FUNCTION_DECLARATION]: true;
@@ -30,6 +32,9 @@ export interface FunctionDeclaration {
 export type FunctionItem = FieldDeclaration | VerificationDeclaration;
 
 function validateFunctionName(name: string): void {
+  if (typeof name !== "string") {
+    throw new Error("function logical name: expected a string");
+  }
   if (!/^[A-Za-z][A-Za-z0-9_.-]*$/.test(name)) {
     throw new Error(`function ${JSON.stringify(name)}: invalid canonical logical name`);
   }
@@ -133,16 +138,18 @@ function defineFunction(
   }) as CanonicalFunctionDefinition;
 
   const requiredCapabilities = deriveRequirements(definition);
-  return deepFreeze({
+  const declaration = deepFreeze({
     [FUNCTION_DECLARATION]: true as const,
     name,
     functionDefinition: definition,
     requiredCapabilities,
   }) as FunctionDeclaration;
+  functionDeclarations.add(declaration);
+  return declaration;
 }
 
 function isFunctionDeclaration(value: unknown): value is FunctionDeclaration {
-  return typeof value === "object" && value !== null && FUNCTION_DECLARATION in value;
+  return typeof value === "object" && value !== null && functionDeclarations.has(value);
 }
 
 function buildManifest(functions: readonly FunctionDeclaration[]): CanonicalManifest {
@@ -169,16 +176,21 @@ function buildManifest(functions: readonly FunctionDeclaration[]): CanonicalMani
     );
   }
 
-  return deepFreeze({
+  const manifest = deepFreeze({
     manifestVersion: MANIFEST_VERSION,
     functions: entries,
   }) as CanonicalManifest;
+  manifests.add(manifest);
+  return manifest;
 }
 
 export const beebox = Object.freeze({
   function: defineFunction,
   manifest: buildManifest,
   serialize(manifest: CanonicalManifest, space?: number): string {
+    if (typeof manifest !== "object" || manifest === null || !manifests.has(manifest)) {
+      throw new Error("serialize Manifest: expected a Manifest created by beebox.manifest()");
+    }
     return serializeCanonical(manifest, space);
   },
 });

@@ -11,6 +11,7 @@ import {
 import {
   FIELD_DECLARATION,
   isHashChoice,
+  registerFieldDeclaration,
   type BuildContext,
   type FieldDeclaration,
   type HashChoice,
@@ -19,6 +20,9 @@ import {
 export type IntegerInput = number | bigint;
 
 function validateFieldName(name: string): void {
+  if (typeof name !== "string") {
+    throw new Error("field name: expected a string");
+  }
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
     throw new Error(`field ${JSON.stringify(name)}: invalid canonical field name`);
   }
@@ -108,12 +112,14 @@ interface TextState extends CommonState<string> {
 }
 
 class TextFieldBuilder implements FieldDeclaration {
-  readonly [FIELD_DECLARATION] = true as const;
+  readonly [FIELD_DECLARATION] = registerFieldDeclaration(this);
 
   constructor(
     private readonly type: "email" | "phone" | "string",
     private readonly state: TextState,
-  ) {}
+  ) {
+    deepFreeze(this);
+  }
 
   required(): TextFieldBuilder {
     if (this.state.hasDefault) {
@@ -158,6 +164,9 @@ class TextFieldBuilder implements FieldDeclaration {
     if (this.state.required === true) {
       throw new Error(`field ${JSON.stringify(this.state.name)}: a required field cannot have a default`);
     }
+    if (typeof value !== "string") {
+      throw new Error(`field ${JSON.stringify(this.state.name)}: default must be a string`);
+    }
     return new TextFieldBuilder(this.type, {
       ...this.state,
       required: false,
@@ -186,12 +195,14 @@ class TextFieldBuilder implements FieldDeclaration {
 class ScalarFieldBuilder<Type extends "boolean" | "timestamp", Default extends boolean | string>
   implements FieldDeclaration
 {
-  readonly [FIELD_DECLARATION] = true as const;
+  readonly [FIELD_DECLARATION] = registerFieldDeclaration(this);
 
   constructor(
     private readonly type: Type,
     private readonly state: CommonState<Default>,
-  ) {}
+  ) {
+    deepFreeze(this);
+  }
 
   required(): ScalarFieldBuilder<Type, Default> {
     if (this.state.hasDefault) {
@@ -215,6 +226,12 @@ class ScalarFieldBuilder<Type extends "boolean" | "timestamp", Default extends b
   default(value: Default): ScalarFieldBuilder<Type, Default> {
     if (this.state.required === true) {
       throw new Error(`field ${JSON.stringify(this.state.name)}: a required field cannot have a default`);
+    }
+    if (this.type === "boolean" && typeof value !== "boolean") {
+      throw new Error(`field ${JSON.stringify(this.state.name)}: default must be a boolean`);
+    }
+    if (this.type === "timestamp" && typeof value !== "string") {
+      throw new Error(`field ${JSON.stringify(this.state.name)}: default must be a string`);
     }
     return new ScalarFieldBuilder<Type, Default>(this.type, {
       ...this.state,
@@ -241,9 +258,11 @@ class ScalarFieldBuilder<Type extends "boolean" | "timestamp", Default extends b
 interface IntegerState extends CommonState<bigint> {}
 
 class IntegerFieldBuilder implements FieldDeclaration {
-  readonly [FIELD_DECLARATION] = true as const;
+  readonly [FIELD_DECLARATION] = registerFieldDeclaration(this);
 
-  constructor(private readonly state: IntegerState) {}
+  constructor(private readonly state: IntegerState) {
+    deepFreeze(this);
+  }
 
   required(): IntegerFieldBuilder {
     if (this.state.hasDefault) {
@@ -293,9 +312,11 @@ class IntegerFieldBuilder implements FieldDeclaration {
 }
 
 class CallerIDFieldBuilder implements FieldDeclaration {
-  readonly [FIELD_DECLARATION] = true as const;
+  readonly [FIELD_DECLARATION] = registerFieldDeclaration(this);
 
-  constructor(private readonly state: CommonState<string>) {}
+  constructor(private readonly state: CommonState<string>) {
+    deepFreeze(this);
+  }
 
   unique(): CallerIDFieldBuilder {
     return new CallerIDFieldBuilder({ ...this.state, unique: true });
@@ -308,6 +329,9 @@ class CallerIDFieldBuilder implements FieldDeclaration {
   default(value: string): CallerIDFieldBuilder {
     if (this.state.required === true) {
       throw new Error(`field ${JSON.stringify(this.state.name)}: a required field cannot have a default`);
+    }
+    if (typeof value !== "string") {
+      throw new Error(`field ${JSON.stringify(this.state.name)}: default must be a string`);
     }
     return new CallerIDFieldBuilder({
       ...this.state,
@@ -332,12 +356,14 @@ class CallerIDFieldBuilder implements FieldDeclaration {
 }
 
 class GeneratedIDFieldBuilder implements FieldDeclaration {
-  readonly [FIELD_DECLARATION] = true as const;
+  readonly [FIELD_DECLARATION] = registerFieldDeclaration(this);
 
   constructor(
     private readonly name: string,
     private readonly strategy: IDGenerationStrategy,
-  ) {}
+  ) {
+    deepFreeze(this);
+  }
 
   toCanonical(_context: BuildContext): CanonicalField {
     return deepFreeze({
@@ -352,9 +378,11 @@ class GeneratedIDFieldBuilder implements FieldDeclaration {
 }
 
 class IDFieldBuilder implements FieldDeclaration {
-  readonly [FIELD_DECLARATION] = true as const;
+  readonly [FIELD_DECLARATION] = registerFieldDeclaration(this);
 
-  constructor(private readonly name: string) {}
+  constructor(private readonly name: string) {
+    deepFreeze(this);
+  }
 
   uuidv7(): GeneratedIDFieldBuilder {
     return new GeneratedIDFieldBuilder(this.name, "uuidv7");
@@ -377,6 +405,9 @@ class IDFieldBuilder implements FieldDeclaration {
   }
 
   default(value: string): CallerIDFieldBuilder {
+    if (typeof value !== "string") {
+      throw new Error(`field ${JSON.stringify(this.name)}: default must be a string`);
+    }
     return new CallerIDFieldBuilder({
       ...initialState<string>(this.name, false),
       required: false,
@@ -402,9 +433,11 @@ interface PasswordState {
 }
 
 class PasswordFieldBuilder implements FieldDeclaration {
-  readonly [FIELD_DECLARATION] = true as const;
+  readonly [FIELD_DECLARATION] = registerFieldDeclaration(this);
 
-  constructor(private readonly state: PasswordState) {}
+  constructor(private readonly state: PasswordState) {
+    deepFreeze(this);
+  }
 
   required(): PasswordFieldBuilder {
     return new PasswordFieldBuilder({ ...this.state, required: true });
@@ -463,7 +496,7 @@ class PasswordFieldBuilder implements FieldDeclaration {
 }
 
 class EnumFieldBuilder<Value extends string> implements FieldDeclaration {
-  readonly [FIELD_DECLARATION] = true as const;
+  readonly [FIELD_DECLARATION] = registerFieldDeclaration(this);
 
   constructor(
     private readonly name: string,
@@ -472,7 +505,9 @@ class EnumFieldBuilder<Value extends string> implements FieldDeclaration {
     private readonly uniqueValue = false,
     private readonly sensitiveValue = false,
     private readonly defaultValue: Value | undefined = undefined,
-  ) {}
+  ) {
+    deepFreeze(this);
+  }
 
   required(): EnumFieldBuilder<Value> {
     if (this.defaultValue !== undefined) {
@@ -494,6 +529,9 @@ class EnumFieldBuilder<Value extends string> implements FieldDeclaration {
   }
 
   default(value: Value): EnumFieldBuilder<Value> {
+    if (typeof value !== "string") {
+      throw new Error(`field ${JSON.stringify(this.name)}: enum default must be a string`);
+    }
     if (this.requiredness === true) {
       throw new Error(`field ${JSON.stringify(this.name)}: a required field cannot have a default`);
     }
@@ -522,6 +560,19 @@ class EnumFieldBuilder<Value extends string> implements FieldDeclaration {
       enum: { values: [...this.values] },
     });
   }
+}
+
+for (const prototype of [
+  TextFieldBuilder.prototype,
+  ScalarFieldBuilder.prototype,
+  IntegerFieldBuilder.prototype,
+  CallerIDFieldBuilder.prototype,
+  GeneratedIDFieldBuilder.prototype,
+  IDFieldBuilder.prototype,
+  PasswordFieldBuilder.prototype,
+  EnumFieldBuilder.prototype,
+]) {
+  Object.freeze(prototype);
 }
 
 export const field = Object.freeze({
@@ -574,7 +625,10 @@ export const field = Object.freeze({
     ...values: Values
   ): EnumFieldBuilder<Values[number]> {
     validateFieldName(name);
-    if (values.length === 0 || values.some((value) => value.length === 0)) {
+    if (
+      values.length === 0 ||
+      values.some((value) => typeof value !== "string" || value.length === 0)
+    ) {
       throw new Error(`field ${JSON.stringify(name)}: enum values must be non-empty strings`);
     }
     if (new Set(values).size !== values.length) {

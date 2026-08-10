@@ -8,6 +8,15 @@ function readJSON(relativePath) {
   return JSON.parse(readFileSync(new URL(relativePath, import.meta.url), "utf8"));
 }
 
+function assertDeepFrozenOwnGraph(value) {
+  assert.equal(Object.isFrozen(value), true);
+  for (const child of Object.values(value)) {
+    if (child !== null && typeof child === "object") {
+      assertDeepFrozenOwnGraph(child);
+    }
+  }
+}
+
 function canonicalSignup() {
   return beebox.function(
     "signup",
@@ -81,6 +90,225 @@ test("all explicit password hash choices are preserved without fallback", () => 
   }
 });
 
+test("maintained factory values require exact runtime provenance", () => {
+  const forgedHash = {
+    ...hash.argon2id(),
+    algorithm: "md5",
+  };
+  assert.throws(
+    () => field.password("password").required().hash(forgedHash),
+    /unsupported password hash choice/,
+  );
+
+  const forgedKind = {
+    ...auth.signUp(),
+    kind: "beebox.unsupported",
+  };
+  assert.throws(
+    () => beebox.function("forged-kind", forgedKind, field.string("title").required()),
+    /explicit BeeBox function kind is required/,
+  );
+
+  const original = canonicalArticle();
+  const forgedDeclaration = {
+    ...original,
+    requiredCapabilities: ["beebox.not-real"],
+  };
+  assert.throws(
+    () => beebox.manifest([forgedDeclaration]),
+    /Manifest contains an unsupported function declaration/,
+  );
+  assert.deepStrictEqual(
+    beebox.manifest([original]),
+    readJSON("../../../specs/protocol/v1/examples/crud-entity-manifest.json"),
+  );
+});
+
+test("field and verification declarations require exact runtime provenance", () => {
+  const sourceField = field.string("title").required();
+  const forgedField = {
+    ...sourceField,
+    toCanonical() {
+      return {
+        name: "title",
+        type: "boolean",
+        required: false,
+        generated: false,
+        unique: false,
+        sensitive: false,
+        default: "yes",
+      };
+    },
+  };
+  assert.throws(
+    () => beebox.function("forged-field", crud.entity(), forgedField),
+    /unsupported function option/,
+  );
+  const genuineFieldDeclaration = beebox.function("genuine-field", crud.entity(), sourceField);
+  assert.equal(genuineFieldDeclaration.functionDefinition.fields[0].type, "string");
+
+  const sourceVerification = verify.emailOtp({ field: "email", ttl: "10m", maxAttempts: 5 });
+  const forgedVerification = {
+    ...sourceVerification,
+    toCanonical() {
+      return {
+        method: "email_otp",
+        field: "email",
+        ttlSeconds: 0,
+        maxAttempts: 0,
+      };
+    },
+  };
+  assert.throws(
+    () =>
+      beebox.function(
+        "forged-verification",
+        auth.signUp(),
+        field.email("email").required(),
+        forgedVerification,
+      ),
+    /unsupported function option/,
+  );
+  const genuineVerificationDeclaration = beebox.function(
+    "genuine-verification",
+    auth.signUp(),
+    field.email("email").required(),
+    sourceVerification,
+  );
+  assert.equal(genuineVerificationDeclaration.functionDefinition.verification.ttlSeconds, 600);
+});
+
+test("genuine field declarations keep immutable runtime semantics", () => {
+  const declarations = [
+    field.string("text").required().minLength(2),
+    field.boolean("enabled").optional(),
+    field.integer("count").optional(),
+    field.id("callerId").optional(),
+    field.id("generatedId").uuidv7(),
+    field.id("unresolvedId"),
+    field.password("password").required().hash(hash.argon2id()),
+    field.enum("state", "draft", "published").optional(),
+  ];
+
+  for (const declaration of declarations) {
+    assertDeepFrozenOwnGraph(declaration);
+    assert.equal(Object.isFrozen(Object.getPrototypeOf(declaration)), true);
+  }
+
+  const title = field.string("title").required();
+  const forgedCanonical = () => ({
+    name: "title",
+    type: "boolean",
+    required: false,
+    generated: false,
+    unique: false,
+    sensitive: false,
+    default: "yes",
+  });
+
+  assert.throws(() => {
+    title.toCanonical = forgedCanonical;
+  }, TypeError);
+  assert.throws(() => {
+    Object.getPrototypeOf(title).toCanonical = forgedCanonical;
+  }, TypeError);
+
+  const ownedState = Object.values(title).find(
+    (value) => value !== null && typeof value === "object",
+  );
+  assert.ok(ownedState);
+  assert.throws(
+    () => Object.defineProperty(ownedState, "tampered", { value: true }),
+    TypeError,
+  );
+
+  const declaration = beebox.function("immutable-field", crud.entity(), title);
+  assert.deepStrictEqual(declaration.functionDefinition.fields[0], {
+    name: "title",
+    type: "string",
+    required: true,
+    generated: false,
+    unique: false,
+    sensitive: false,
+  });
+});
+
+test("genuine verification declarations keep immutable runtime semantics", () => {
+  const verification = verify.emailOtp({ field: "email", ttl: "10m", maxAttempts: 5 });
+  assertDeepFrozenOwnGraph(verification);
+  assert.equal(Object.isFrozen(Object.getPrototypeOf(verification)), true);
+
+  const forgedCanonical = () => ({
+    method: "email_otp",
+    field: "email",
+    ttlSeconds: 0,
+    maxAttempts: 0,
+  });
+  assert.throws(() => {
+    verification.toCanonical = forgedCanonical;
+  }, TypeError);
+  assert.throws(() => {
+    Object.getPrototypeOf(verification).toCanonical = forgedCanonical;
+  }, TypeError);
+
+  const ownedOptions = Object.values(verification).find(
+    (value) => value !== null && typeof value === "object",
+  );
+  assert.ok(ownedOptions);
+  assert.throws(
+    () => Object.defineProperty(ownedOptions, "tampered", { value: true }),
+    TypeError,
+  );
+
+  const declaration = beebox.function(
+    "immutable-verification",
+    auth.signUp(),
+    field.email("email").required(),
+    verification,
+  );
+  assert.deepStrictEqual(declaration.functionDefinition.verification, {
+    method: "email_otp",
+    field: "email",
+    ttlSeconds: 600,
+    maxAttempts: 5,
+  });
+});
+
+test("Manifest serialization requires exact SDK provenance", () => {
+  const manifest = beebox.manifest([canonicalArticle()]);
+  assert.deepStrictEqual(
+    JSON.parse(beebox.serialize(manifest)),
+    readJSON("../../../specs/protocol/v1/examples/crud-entity-manifest.json"),
+  );
+
+  assert.throws(
+    () =>
+      beebox.serialize({
+        manifestVersion: "beebox.manifest/v999",
+        functions: [],
+      }),
+    /expected a Manifest created by beebox\.manifest\(\)/,
+  );
+
+  const forgedVersion = {
+    ...manifest,
+    manifestVersion: "beebox.manifest/v999",
+  };
+  assert.throws(
+    () => beebox.serialize(forgedVersion),
+    /expected a Manifest created by beebox\.manifest\(\)/,
+  );
+
+  const forgedFunctions = {
+    ...manifest,
+    functions: [],
+  };
+  assert.throws(
+    () => beebox.serialize(forgedFunctions),
+    /expected a Manifest created by beebox\.manifest\(\)/,
+  );
+});
+
 test("capability requirements are derived from concrete maintained semantics", () => {
   const withVerification = canonicalSignup();
   assert.deepStrictEqual(withVerification.requiredCapabilities, [
@@ -142,6 +370,73 @@ test("verification declarations snapshot caller-owned options", () => {
     ttlSeconds: 600,
     maxAttempts: 5,
   });
+});
+
+test("valid scalar defaults preserve canonical runtime types", () => {
+  const declaration = beebox.function(
+    "scalar-defaults",
+    crud.entity(),
+    field.boolean("enabled").default(true),
+    field.timestamp("createdAt").default("2026-08-09T00:00:00Z"),
+  );
+
+  assert.equal(declaration.functionDefinition.fields[0].default, true);
+  assert.equal(declaration.functionDefinition.fields[1].default, "2026-08-09T00:00:00Z");
+});
+
+test("plain JavaScript runtime boundaries reject values that violate canonical types", () => {
+  assert.throws(
+    () => field.boolean("enabled").default("yes"),
+    /field "enabled": default must be a boolean/,
+  );
+  assert.throws(
+    () => field.timestamp("createdAt").default(123),
+    /field "createdAt": default must be a string/,
+  );
+  assert.throws(
+    () => field.enum("state", 1),
+    /field "state": enum values must be non-empty strings/,
+  );
+  assert.throws(
+    () => field.enum("state", "active", null),
+    /field "state": enum values must be non-empty strings/,
+  );
+  assert.throws(
+    () => field.enum("state", "active").default(1),
+    /field "state": enum default must be a string/,
+  );
+  assert.throws(
+    () => beebox.function(null, crud.entity(), field.string("title").required()),
+    /function logical name: expected a string/,
+  );
+  assert.throws(
+    () => field.string(null),
+    /field name: expected a string/,
+  );
+  assert.throws(
+    () => verify.emailOtp({ field: null, ttl: "10m", maxAttempts: 5 }),
+    /verification field: expected a string/,
+  );
+  assert.throws(
+    () => field.string("label").default(123),
+    /field "label": default must be a string/,
+  );
+  assert.throws(
+    () => field.email("email").default(false),
+    /field "email": default must be a string/,
+  );
+  assert.throws(
+    () => field.phone("phone").default({}),
+    /field "phone": default must be a string/,
+  );
+  assert.throws(
+    () => field.id("id").default(123),
+    /field "id": default must be a string/,
+  );
+  assert.throws(
+    () => field.id("id").optional().default(123),
+    /field "id": default must be a string/,
+  );
 });
 
 test("BeeBox invariants are normalized without redundant developer knobs", () => {
@@ -218,6 +513,22 @@ test("duration normalization is exact and deliberately small", () => {
         verify.emailOtp({ field: "email", ttl: "0m", maxAttempts: 5 }),
       ),
     /verification\.ttl must be positive/,
+  );
+
+  const coercibleDuration = {
+    toString() {
+      return "10m";
+    },
+  };
+  assert.throws(
+    () =>
+      beebox.function(
+        "coercible-ttl",
+        auth.signUp(),
+        field.email("email").required(),
+        verify.emailOtp({ field: "email", ttl: coercibleDuration, maxAttempts: 5 }),
+      ),
+    /verification\.ttl must be a string duration/,
   );
 });
 
