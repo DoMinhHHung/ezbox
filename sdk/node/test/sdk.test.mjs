@@ -81,6 +81,40 @@ test("all explicit password hash choices are preserved without fallback", () => 
   }
 });
 
+test("maintained factory values require exact runtime provenance", () => {
+  const forgedHash = {
+    ...hash.argon2id(),
+    algorithm: "md5",
+  };
+  assert.throws(
+    () => field.password("password").required().hash(forgedHash),
+    /unsupported password hash choice/,
+  );
+
+  const forgedKind = {
+    ...auth.signUp(),
+    kind: "beebox.unsupported",
+  };
+  assert.throws(
+    () => beebox.function("forged-kind", forgedKind, field.string("title").required()),
+    /explicit BeeBox function kind is required/,
+  );
+
+  const original = canonicalArticle();
+  const forgedDeclaration = {
+    ...original,
+    requiredCapabilities: ["beebox.not-real"],
+  };
+  assert.throws(
+    () => beebox.manifest([forgedDeclaration]),
+    /Manifest contains an unsupported function declaration/,
+  );
+  assert.deepStrictEqual(
+    beebox.manifest([original]),
+    readJSON("../../../specs/protocol/v1/examples/crud-entity-manifest.json"),
+  );
+});
+
 test("capability requirements are derived from concrete maintained semantics", () => {
   const withVerification = canonicalSignup();
   assert.deepStrictEqual(withVerification.requiredCapabilities, [
@@ -285,6 +319,22 @@ test("duration normalization is exact and deliberately small", () => {
         verify.emailOtp({ field: "email", ttl: "0m", maxAttempts: 5 }),
       ),
     /verification\.ttl must be positive/,
+  );
+
+  const coercibleDuration = {
+    toString() {
+      return "10m";
+    },
+  };
+  assert.throws(
+    () =>
+      beebox.function(
+        "coercible-ttl",
+        auth.signUp(),
+        field.email("email").required(),
+        verify.emailOtp({ field: "email", ttl: coercibleDuration, maxAttempts: 5 }),
+      ),
+    /verification\.ttl must be a string duration/,
   );
 });
 
