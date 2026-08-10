@@ -455,7 +455,7 @@ func assertCredentialMatches(t *testing.T, credential Credential, password strin
 		}
 		salt := decodeRawBase64(t, parts[3])
 		want := decodeRawBase64(t, parts[4])
-		got, err := scrypt.Key([]byte(password), salt, 1 << logN, r, p, len(want))
+		got, err := scrypt.Key([]byte(password), salt, 1<<logN, r, p, len(want))
 		if err != nil {
 			t.Fatalf("derive scrypt verification key: %v", err)
 		}
@@ -468,6 +468,7 @@ func assertCredentialMatches(t *testing.T, credential Credential, password strin
 }
 
 func decodeRawBase64(t *testing.T, value string) []byte {
+	t.Helper()
 	decoded, err := base64.RawStdEncoding.DecodeString(value)
 	if err != nil {
 		t.Fatal("decode credential component")
