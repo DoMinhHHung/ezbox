@@ -19,6 +19,7 @@ import {
 } from "./dsl.js";
 
 const FUNCTION_DECLARATION = Symbol("beebox.function-declaration");
+const functionDeclarations = new WeakSet<object>();
 
 export interface FunctionDeclaration {
   readonly [FUNCTION_DECLARATION]: true;
@@ -136,16 +137,18 @@ function defineFunction(
   }) as CanonicalFunctionDefinition;
 
   const requiredCapabilities = deriveRequirements(definition);
-  return deepFreeze({
+  const declaration = deepFreeze({
     [FUNCTION_DECLARATION]: true as const,
     name,
     functionDefinition: definition,
     requiredCapabilities,
   }) as FunctionDeclaration;
+  functionDeclarations.add(declaration);
+  return declaration;
 }
 
 function isFunctionDeclaration(value: unknown): value is FunctionDeclaration {
-  return typeof value === "object" && value !== null && FUNCTION_DECLARATION in value;
+  return typeof value === "object" && value !== null && functionDeclarations.has(value);
 }
 
 function buildManifest(functions: readonly FunctionDeclaration[]): CanonicalManifest {
