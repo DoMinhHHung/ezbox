@@ -25,19 +25,19 @@ const (
 )
 
 const (
-	CodeInvalidRequest                 = "invalid_request"
-	CodeFunctionNotFound               = "function_not_found"
-	CodeUnsupportedFunction            = "unsupported_function"
-	CodeUnsupportedOperation           = "unsupported_operation"
-	CodeExecutionUnavailable           = "execution_unavailable"
-	CodeIdentityConflict               = "identity_conflict"
-	CodeVerificationInvalid            = "verification_invalid"
-	CodeVerificationExpired            = "verification_expired"
-	CodeVerificationExhausted          = "verification_exhausted"
-	CodeVerificationConsumed           = "verification_consumed"
-	CodeVerificationChallengeNotFound  = "verification_challenge_not_found"
-	CodeVerificationDispatchFailed     = "verification_dispatch_failed"
-	CodeInternalError                  = "internal_error"
+	CodeInvalidRequest                = "invalid_request"
+	CodeFunctionNotFound              = "function_not_found"
+	CodeUnsupportedFunction           = "unsupported_function"
+	CodeUnsupportedOperation          = "unsupported_operation"
+	CodeExecutionUnavailable          = "execution_unavailable"
+	CodeIdentityConflict              = "identity_conflict"
+	CodeVerificationInvalid           = "verification_invalid"
+	CodeVerificationExpired           = "verification_expired"
+	CodeVerificationExhausted         = "verification_exhausted"
+	CodeVerificationConsumed          = "verification_consumed"
+	CodeVerificationChallengeNotFound = "verification_challenge_not_found"
+	CodeVerificationDispatchFailed    = "verification_dispatch_failed"
+	CodeInternalError                 = "internal_error"
 )
 
 const (
@@ -87,8 +87,8 @@ type ValidationIssue struct {
 }
 
 type SignupResult struct {
-	Identity     map[string]any          `json:"identity"`
-	Verification *VerificationResult    `json:"verification,omitempty"`
+	Identity     map[string]any      `json:"identity"`
+	Verification *VerificationResult `json:"verification,omitempty"`
 }
 
 type VerificationResult struct {
