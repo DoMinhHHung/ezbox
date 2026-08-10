@@ -20,6 +20,7 @@ import {
 
 const FUNCTION_DECLARATION = Symbol("beebox.function-declaration");
 const functionDeclarations = new WeakSet<object>();
+const manifests = new WeakSet<object>();
 
 export interface FunctionDeclaration {
   readonly [FUNCTION_DECLARATION]: true;
@@ -175,16 +176,21 @@ function buildManifest(functions: readonly FunctionDeclaration[]): CanonicalMani
     );
   }
 
-  return deepFreeze({
+  const manifest = deepFreeze({
     manifestVersion: MANIFEST_VERSION,
     functions: entries,
   }) as CanonicalManifest;
+  manifests.add(manifest);
+  return manifest;
 }
 
 export const beebox = Object.freeze({
   function: defineFunction,
   manifest: buildManifest,
   serialize(manifest: CanonicalManifest, space?: number): string {
+    if (typeof manifest !== "object" || manifest === null || !manifests.has(manifest)) {
+      throw new Error("serialize Manifest: expected a Manifest created by beebox.manifest()");
+    }
     return serializeCanonical(manifest, space);
   },
 });
