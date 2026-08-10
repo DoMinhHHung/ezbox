@@ -46,8 +46,8 @@ type Adapter struct {
 	// transportAddress, rootCAs, and afterDataAccepted are deliberately
 	// unexported test seams. The production constructor always uses
 	// smtp.gmail.com:587, platform trust, and no acceptance callback.
-	transportAddress string
-	rootCAs          *x509.CertPool
+	transportAddress  string
+	rootCAs           *x509.CertPool
 	afterDataAccepted func()
 }
 
