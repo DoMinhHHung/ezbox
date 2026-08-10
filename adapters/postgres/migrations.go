@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	migrationNamespace = "beebox.postgres.auth"
+	migrationNamespace    = "beebox.postgres.auth"
 	migrationHistoryTable = "beebox_schema_migrations"
 )
 
