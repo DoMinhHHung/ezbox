@@ -185,11 +185,11 @@ func (t *Transport) handleNotFound(w http.ResponseWriter, _ *http.Request) {
 func writeHealth(w http.ResponseWriter, status int, value string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_, _ = io.WriteString(w, `{"status":"`+value+`"}`)
+	_, _ = io.WriteString(w, "{\"status\":\""+value+"\"}")
 }
 
 func writeTransportError(w http.ResponseWriter, status int, code string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_, _ = io.WriteString(w, `{"error":"`+code+`"}`)
+	_, _ = io.WriteString(w, "{\"error\":\""+code+"\"}")
 }
