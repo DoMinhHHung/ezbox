@@ -189,7 +189,7 @@ func validateRuntimeConfig(config RuntimeConfig) error {
 
 func validateEnvironmentReference(name string) error {
 	if !environmentNamePattern.MatchString(name) {
-		return fmt.Errorf("environment variable reference %q is invalid", name)
+		return fmt.Errorf("environment variable reference must match %s", environmentNamePattern.String())
 	}
 	return nil
 }
