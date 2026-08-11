@@ -155,7 +155,8 @@ func TestAuthSignupEmailOTPE2E(t *testing.T) {
 	if initial.IdentityID != signup.IdentityID {
 		t.Fatal("public generated identity id did not match durable identity state")
 	}
-	if initial.IdentityFields["email"] != authE2EEmail {
+	email, ok := initial.IdentityFields["email"]
+	if !ok || email.Type != "string" || email.Value != authE2EEmail {
 		t.Fatal("durable identity email did not match signup input")
 	}
 	for _, forbidden := range []string{"password", "verified", "emailVerified", "active", "status"} {
@@ -346,10 +347,15 @@ func runNodeAuthE2EHelper(t *testing.T, mode string, args []string, stdin string
 	}
 }
 
+type authE2EStoredIdentityValue struct {
+	Type  string `json:"type"`
+	Value string `json:"value"`
+}
+
 type authE2EDurableState struct {
 	IdentityRef         string
 	IdentityID          string
-	IdentityFields      map[string]any
+	IdentityFields      map[string]authE2EStoredIdentityValue
 	CredentialAlgorithm string
 	CredentialEncoded   string
 	Verifier            []byte
@@ -375,11 +381,11 @@ func readAuthE2EDurableState(t *testing.T, ctx context.Context, pool *pgxpool.Po
 	if err := json.Unmarshal([]byte(fieldsJSON), &state.IdentityFields); err != nil {
 		t.Fatal("decode auth E2E durable identity fields")
 	}
-	identityID, ok := state.IdentityFields["id"].(string)
-	if !ok || identityID == "" {
+	identityID, ok := state.IdentityFields["id"]
+	if !ok || identityID.Type != "string" || identityID.Value == "" {
 		t.Fatal("durable auth E2E identity is missing generated id")
 	}
-	state.IdentityID = identityID
+	state.IdentityID = identityID.Value
 	if err := pool.QueryRow(ctx, `
 		SELECT algorithm, encoded
 		FROM beebox_auth_credentials
