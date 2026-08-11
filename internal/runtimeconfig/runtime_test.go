@@ -7,10 +7,10 @@ import (
 
 func TestParseRuntimeRejectsSecretBearingEnvironmentReferencesWithoutEchoingValues(t *testing.T) {
 	tests := []struct {
-		name       string
-		yaml       string
-		wantSafe   []string
-		forbidden  []string
+		name      string
+		yaml      string
+		wantSafe  []string
+		forbidden []string
 	}{
 		{
 			name: "postgres dsnEnv",
