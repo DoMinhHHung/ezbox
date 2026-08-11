@@ -247,6 +247,87 @@ jobs:
           wait "$runtime_pid"
           trap - EXIT
 
+  auth-e2e:
+    name: Auth E2E
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: beebox_auth_e2e
+          POSTGRES_PASSWORD: beebox_auth_e2e
+          POSTGRES_DB: beebox_auth_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U beebox_auth_e2e -d beebox_auth_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      BEEBOX_E2E_POSTGRES_DSN: postgres://beebox_auth_e2e:beebox_auth_e2e@127.0.0.1:5432/beebox_auth_e2e?sslmode=disable
+      BEEBOX_E2E_GMAIL_ACCOUNT: auth-e2e-sender@example.test
+      BEEBOX_E2E_GMAIL_APP_PASSWORD: dummy-auth-e2e-app-password
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.5"
+          cache: true
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24.18.1"
+          cache: npm
+          cache-dependency-path: sdk/node/package-lock.json
+
+      - name: Install locked Node dependencies
+        working-directory: sdk/node
+        run: npm ci --ignore-scripts
+
+      - name: Build Node SDK
+        working-directory: sdk/node
+        run: npm run build
+
+      - name: Run auth signup email OTP product-semantic E2E
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/beebox-auth-e2e"
+          mkdir -p "$work"
+
+          # Deterministic test-only verifier key. The encoded key value is not printed.
+          export BEEBOX_E2E_VERIFICATION_KEY="$(printf '%s' '0123456789abcdef0123456789abcdef' | base64 -w0)"
+
+          node sdk/node/test/auth-e2e.mjs emit "$work/manifest.json"
+          cat > "$work/runtime.yaml" <<'YAML'
+          configVersion: beebox.runtime/v1
+          runtime:
+            verificationKeyEnv: BEEBOX_E2E_VERIFICATION_KEY
+          providers:
+            postgres-main:
+              kind: postgres
+              dsnEnv: BEEBOX_E2E_POSTGRES_DSN
+            gmail-main:
+              kind: gmail-smtp
+              accountEnv: BEEBOX_E2E_GMAIL_ACCOUNT
+              appPasswordEnv: BEEBOX_E2E_GMAIL_APP_PASSWORD
+              timeout: 30s
+          YAML
+
+          go build -o "$work/beebox" ./cli/cmd/beebox
+          "$work/beebox" migrate --runtime-config "$work/runtime.yaml" --provider postgres-main
+
+          BEEBOX_AUTH_E2E_MANIFEST_PATH="$work/manifest.json" \
+          BEEBOX_AUTH_E2E_RUNTIME_CONFIG_PATH="$work/runtime.yaml" \
+            go test -race -count=1 ./apps/runtime/internal/provider -run '^TestAuthSignupEmailOTPE2E$'
+
   build:
     name: Build / ${{ matrix.name }}
     runs-on: ubuntu-latest
@@ -289,6 +370,7 @@ jobs:
       - test
       - postgres-integration
       - node-sdk
+      - auth-e2e
       - build
     runs-on: ubuntu-latest
     steps:
@@ -298,12 +380,14 @@ jobs:
           TEST_RESULT: ${{ needs.test.result }}
           POSTGRES_INTEGRATION_RESULT: ${{ needs.postgres-integration.result }}
           NODE_SDK_RESULT: ${{ needs.node-sdk.result }}
+          AUTH_E2E_RESULT: ${{ needs.auth-e2e.result }}
           BUILD_RESULT: ${{ needs.build.result }}
         run: |
           if [ "$QUALITY_RESULT" != "success" ] || \
              [ "$TEST_RESULT" != "success" ] || \
              [ "$POSTGRES_INTEGRATION_RESULT" != "success" ] || \
              [ "$NODE_SDK_RESULT" != "success" ] || \
+             [ "$AUTH_E2E_RESULT" != "success" ] || \
              [ "$BUILD_RESULT" != "success" ]; then
             echo "One or more required CI jobs failed."
             exit 1
