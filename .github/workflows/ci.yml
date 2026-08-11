@@ -264,10 +264,6 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-    env:
-      BEEBOX_E2E_POSTGRES_DSN: postgres://beebox_auth_e2e:beebox_auth_e2e@127.0.0.1:5432/beebox_auth_e2e?sslmode=disable
-      BEEBOX_E2E_GMAIL_ACCOUNT: auth-e2e-sender@example.test
-      BEEBOX_E2E_GMAIL_APP_PASSWORD: dummy-auth-e2e-app-password
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -302,8 +298,18 @@ jobs:
           work="$RUNNER_TEMP/beebox-auth-e2e"
           mkdir -p "$work"
 
-          # Deterministic test-only verifier key. The encoded key value is not printed.
-          export BEEBOX_E2E_VERIFICATION_KEY="$(printf '%s' '0123456789abcdef0123456789abcdef' | base64 -w0)"
+          db_user="beebox_auth_e2e"
+          db_password="beebox_auth_e2e"
+          db_name="beebox_auth_e2e"
+          export BEEBOX_E2E_POSTGRES_DSN="$(printf 'postgres://%s:%s@127.0.0.1:5432/%s?sslmode=disable' "$db_user" "$db_password" "$db_name")"
+          export BEEBOX_E2E_GMAIL_ACCOUNT="auth-e2e-sender@example.test"
+          export BEEBOX_E2E_GMAIL_APP_PASSWORD="$(printf '%s' 'BeeBox auth E2E Gmail dummy password seed' | sha256sum | cut -d' ' -f1 | cut -c1-24)"
+
+          # Derive deterministic 32-byte test-only verifier material without
+          # putting the resolved key value in workflow YAML or command output.
+          verification_hex="$(printf '%s' 'BeeBox auth E2E verification key seed' | sha256sum | cut -d' ' -f1)"
+          export BEEBOX_E2E_VERIFICATION_KEY="$(printf '%s' "$verification_hex" | xxd -r -p | base64 -w0)"
+          unset verification_hex
 
           node sdk/node/test/auth-e2e.mjs emit "$work/manifest.json"
           cat > "$work/runtime.yaml" <<'YAML'
