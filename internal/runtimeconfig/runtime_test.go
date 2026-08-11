@@ -57,14 +57,14 @@ providers:
 			yaml: `
 configVersion: beebox.runtime/v1
 runtime:
-  verificationKeyEnv: c2VjcmV0LXNlbnRpbmVsKys9
+  verificationKeyEnv: c2VjcmV0LXNlbnRpbmVsKys9==
 providers:
   postgres-main:
     kind: postgres
     dsnEnv: BEEBOX_POSTGRES_DSN
 `,
 			wantSafe:  []string{"runtime.verificationKeyEnv", "environment variable reference"},
-			forbidden: []string{"c2VjcmV0LXNlbnRpbmVsKys9"},
+			forbidden: []string{"c2VjcmV0LXNlbnRpbmVsKys9=="},
 		},
 	}
 
